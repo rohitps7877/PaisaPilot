@@ -1,0 +1,346 @@
+const crypto = require("node:crypto")
+const Account = require("../models/Account")
+const Category = require("../models/Category")
+const TelegramConnection = require("../models/TelegramConnection")
+const env = require("../config/env")
+const createHttpError = require("../utils/httpError")
+const accountService = require("./accountService")
+const geminiService = require("./geminiService")
+const transactionService = require("./transactionService")
+const { transactionCreateSchema } = require("./financeValidation")
+
+function hashLinkCode(code) {
+    return crypto.createHash("sha256").update(code).digest("hex")
+}
+
+async function createLinkCode(userId) {
+    const code = crypto.randomBytes(8).toString("hex").toUpperCase()
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000)
+
+    await TelegramConnection.findOneAndUpdate(
+        { userId },
+        {
+            $set: {
+                linkCodeHash: hashLinkCode(code),
+                linkCodeExpiresAt: expiresAt
+            },
+            $setOnInsert: { userId }
+        },
+        { upsert: true, new: true }
+    )
+
+    return { code, expiresAt }
+}
+
+function parseAddCommand(text) {
+    const sections = text.split("|").map((section) => section.trim())
+    const commandParts = sections.shift().split(/\s+/)
+
+    if (commandParts.length !== 3 || commandParts[0].split("@")[0].toLowerCase() !== "/add") {
+        return null
+    }
+
+    const type = commandParts[1].toLowerCase()
+    const categoryName = sections.shift()
+    const accountName = sections.shift()
+
+    if (!["income", "expense"].includes(type) || !categoryName || !accountName) {
+        return null
+    }
+
+    return {
+        type,
+        amount: commandParts[2],
+        categoryName,
+        accountName,
+        merchant: sections.shift() || "",
+        notes: sections.join(" | ")
+    }
+}
+
+function amountToMinorUnits(value, currency) {
+    const digits = new Intl.NumberFormat("en", {
+        style: "currency",
+        currency
+    }).resolvedOptions().maximumFractionDigits
+    const pattern = digits === 0
+        ? /^\d+$/
+        : new RegExp(`^\\d+(?:\\.\\d{1,${digits}})?$`)
+
+    if (!pattern.test(value)) {
+        throw new Error(`Enter an amount with up to ${digits} decimal places`)
+    }
+
+    const [whole, fraction = ""] = value.split(".")
+    const amount = BigInt(whole) * (10n ** BigInt(digits))
+        + BigInt(digits === 0 ? "0" : fraction.padEnd(digits, "0"))
+
+    if (amount <= 0n || amount > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error("Enter an amount within the supported range")
+    }
+
+    return Number(amount)
+}
+
+function formatMinorUnits(amountMinor, currency) {
+    if (!Number.isSafeInteger(amountMinor)) {
+        throw createHttpError(422, "The total is outside the supported amount range")
+    }
+
+    const digits = new Intl.NumberFormat("en", {
+        style: "currency",
+        currency
+    }).resolvedOptions().maximumFractionDigits
+    const amount = BigInt(amountMinor)
+    const isNegative = amount < 0n
+    const absoluteAmount = isNegative ? -amount : amount
+    const divisor = 10n ** BigInt(digits)
+    const whole = new Intl.NumberFormat("en-IN").format(Number(absoluteAmount / divisor))
+    const fraction = digits > 0
+        ? `.${(absoluteAmount % divisor).toString().padStart(digits, "0")}`
+        : ""
+
+    return `${currency} ${isNegative ? "-" : ""}${whole}${fraction}`
+}
+
+async function sendMessage(chatId, text) {
+    if (!env.TELEGRAM_BOT_TOKEN) {
+        throw createHttpError(503, "Telegram bot is not configured", true)
+    }
+
+    let response
+
+    try {
+        response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                chat_id: chatId,
+                text: text.slice(0, 3500)
+            }),
+            signal: AbortSignal.timeout(10000)
+        })
+    } catch {
+        console.error("Could not reach the Telegram Bot API")
+        throw createHttpError(502, "Telegram is temporarily unavailable")
+    }
+
+    if (!response.ok) {
+        console.error(`Telegram Bot API returned HTTP ${response.status}`)
+        throw createHttpError(502, "Telegram is temporarily unavailable")
+    }
+}
+
+async function linkTelegramAccount(message, code) {
+    if (!code || !/^[a-f0-9]{16}$/i.test(code)) {
+        await sendMessage(message.chat.id, "That link code is invalid or expired. Generate a new code in PaisaPilot.")
+        return
+    }
+
+    try {
+        const connection = await TelegramConnection.findOneAndUpdate(
+            {
+                linkCodeHash: hashLinkCode(code.toUpperCase()),
+                linkCodeExpiresAt: { $gt: new Date() }
+            },
+            {
+                $set: {
+                    telegramUserId: String(message.from.id),
+                    chatId: String(message.chat.id),
+                    linkCodeHash: null,
+                    linkCodeExpiresAt: null
+                }
+            },
+            { new: true }
+        )
+
+        if (!connection) {
+            await sendMessage(message.chat.id, "That link code is invalid or expired. Generate a new code in PaisaPilot.")
+            return
+        }
+
+        await sendMessage(message.chat.id, "Your Telegram account is now linked to PaisaPilot. Send /help to see what I can do.")
+    } catch (error) {
+        if (error.code === 11000) {
+            await sendMessage(message.chat.id, "This Telegram account is already linked to another PaisaPilot account.")
+            return
+        }
+
+        throw error
+    }
+}
+
+async function getLinkedConnection(message) {
+    return TelegramConnection.findOne({
+        telegramUserId: String(message.from.id),
+        chatId: String(message.chat.id)
+    }).select("userId")
+}
+
+async function replyWithBalance(userId, chatId) {
+    const accounts = await accountService.getAccounts(userId)
+
+    if (accounts.length === 0) {
+        await sendMessage(chatId, "You do not have any accounts yet. Add one in PaisaPilot first.")
+        return
+    }
+
+    const lines = accounts.map((account) => (
+        `${account.name}: ${formatMinorUnits(account.currentBalanceMinor, account.currency)}`
+    ))
+    await sendMessage(chatId, `Your current balances:\n${lines.join("\n")}`)
+}
+
+async function replyWithSummary(userId, chatId) {
+    const totals = await transactionService.getMonthlySummary(userId)
+
+    if (totals.length === 0) {
+        await sendMessage(chatId, "No income or spending has been recorded this month.")
+        return
+    }
+
+    const lines = totals.map((item) => (
+        `${item._id.type === "income" ? "Income" : "Spending"}: ${formatMinorUnits(item.amountMinor, item._id.currency)}`
+    ))
+    await sendMessage(chatId, `This month's summary:\n${lines.join("\n")}\nTransfers are not included.`)
+}
+
+async function addTransaction(userId, chatId, updateId, text, date) {
+    const input = parseAddCommand(text)
+
+    if (!input) {
+        await sendMessage(chatId, "Use: /add expense 120.50 | Food | Main account | Shop | Optional note")
+        return
+    }
+
+    const [accounts, categories] = await Promise.all([
+        Account.find({ userId, archivedAt: null }).select("_id name currency").lean(),
+        Category.find({ userId, type: input.type, archivedAt: null }).select("_id name").lean()
+    ])
+    const matchingAccounts = accounts.filter(
+        (account) => account.name.toLowerCase() === input.accountName.toLowerCase()
+    )
+    const matchingCategories = categories.filter(
+        (category) => category.name.toLowerCase() === input.categoryName.toLowerCase()
+    )
+
+    if (matchingAccounts.length !== 1) {
+        await sendMessage(chatId, "Account not found or name is ambiguous. Check the account name in PaisaPilot.")
+        return
+    }
+
+    if (matchingCategories.length !== 1) {
+        await sendMessage(chatId, `Category not found. Add a ${input.type} category in PaisaPilot first.`)
+        return
+    }
+
+    let amountMinor
+
+    try {
+        amountMinor = amountToMinorUnits(input.amount, matchingAccounts[0].currency)
+    } catch (error) {
+        await sendMessage(chatId, error.message)
+        return
+    }
+
+    const parsed = transactionCreateSchema.safeParse({
+        type: input.type,
+        amountMinor,
+        date,
+        accountId: String(matchingAccounts[0]._id),
+        categoryId: String(matchingCategories[0]._id),
+        merchant: input.merchant,
+        notes: input.notes
+    })
+
+    if (!parsed.success) {
+        await sendMessage(chatId, parsed.error.issues[0].message)
+        return
+    }
+
+    await transactionService.createTransaction(
+        userId,
+        parsed.data,
+        `telegram-${updateId}`
+    )
+    await sendMessage(
+        chatId,
+        `Saved ${input.type}: ${formatMinorUnits(amountMinor, matchingAccounts[0].currency)} in ${input.categoryName}.`
+    )
+}
+
+function getCommand(text) {
+    const match = text.match(/^\/([a-z]+)(?:@\w+)?\b/i)
+    return match ? {
+        name: match[1].toLowerCase(),
+        arguments: text.slice(match[0].length).trim()
+    } : { name: "", arguments: "" }
+}
+
+async function handleUpdate(update) {
+    const message = update.message
+
+    if (typeof message?.text !== "string"
+        || !Number.isSafeInteger(message.from?.id)
+        || !Number.isSafeInteger(message.chat?.id)
+        || !Number.isSafeInteger(message.date)
+        || message.from.is_bot
+        || message.chat.type !== "private") {
+        return
+    }
+
+    const { name, arguments: commandArguments } = getCommand(message.text.trim())
+
+    if (name === "start" || name === "help") {
+        await sendMessage(
+            message.chat.id,
+            "PaisaPilot commands:\n/link CODE - link your account\n/balance - show account balances\n/summary - this month's income and spending\n/add expense 120.50 | Food | Main account | Shop | Note\n/ask your question - ask Gemini about your finances"
+        )
+        return
+    }
+
+    if (name === "link") {
+        await linkTelegramAccount(message, commandArguments.split(/\s+/)[0])
+        return
+    }
+
+    const connection = await getLinkedConnection(message)
+
+    if (!connection) {
+        await sendMessage(message.chat.id, "Link your PaisaPilot account first. Open Telegram settings in PaisaPilot and send /link CODE.")
+        return
+    }
+
+    if (name === "balance") {
+        await replyWithBalance(connection.userId, message.chat.id)
+    } else if (name === "summary") {
+        await replyWithSummary(connection.userId, message.chat.id)
+    } else if (name === "add") {
+        await addTransaction(
+            connection.userId,
+            message.chat.id,
+            update.update_id,
+            message.text,
+            new Date(message.date * 1000)
+        )
+    } else if (name === "ask" && commandArguments.length > 500) {
+        await sendMessage(message.chat.id, "Keep your question under 500 characters.")
+    } else if (name === "ask" && commandArguments) {
+        const reply = await geminiService.askGemini(connection.userId, [
+            { role: "user", text: commandArguments }
+        ])
+        await sendMessage(message.chat.id, reply)
+    } else if (name === "ask") {
+        await sendMessage(message.chat.id, "Use /ask followed by a short question.")
+    } else {
+        await sendMessage(message.chat.id, "I don't recognize that command. Send /help for available commands.")
+    }
+}
+
+module.exports = {
+    amountToMinorUnits,
+    createLinkCode,
+    formatMinorUnits,
+    handleUpdate,
+    parseAddCommand
+}

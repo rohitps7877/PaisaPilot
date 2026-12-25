@@ -1,0 +1,64 @@
+PaisaPilot — focused project scope
+
+Goal
+----
+Build a small personal-finance app that is practical to demo and easy to explain
+in a resume or interview. Keep the features limited to account and transaction
+tracking, a Gemini assistant, and a Telegram bot.
+
+Technology
+----------
+- Frontend: React, JavaScript, Axios and Tailwind CSS.
+- Backend: Node.js, Express, CommonJS and Mongoose.
+- Database: MongoDB.
+- Integrations: Gemini API and Telegram Bot API.
+
+Core features
+-------------
+1. Register, sign in and sign out with protected user sessions.
+2. Create and manage manual bank, cash and wallet accounts.
+3. Create income and expense categories.
+4. Add income, expense and same-currency transfer transactions.
+5. View and filter saved transactions.
+6. Calculate account balances from the opening balance and saved transactions.
+7. Never expose a delete action for saved transactions.
+
+Gemini assistant
+----------------
+- The signed-in user can ask questions about their own account balances and
+  recent transactions.
+- The backend sends Gemini a small, user-scoped summary; Gemini never connects
+  directly to MongoDB.
+- Keep the API key on the backend in `GEMINI_API_KEY`.
+- Gemini is read-only. Financial records are created or edited through the
+  normal app or an explicit Telegram `/add` command.
+
+Telegram bot
+------------
+- A signed-in user generates a short-lived one-time code in the web app and
+  links it to the bot in a private chat.
+- Verify Telegram webhook requests with Telegram's secret-token header.
+- Support `/balance`, `/summary`, `/ask question`, and explicit income/expense
+  entry using:
+  `/add expense 120.50 | Food | Main account | Shop | Optional note`
+- Reuse the same backend account and transaction services as the web app.
+- Use an idempotency key for Telegram transaction updates.
+
+Important rules
+---------------
+- All financial data is scoped to the signed-in user.
+- Amounts are integer minor currency units; do not use floating-point math for
+  stored amounts.
+- Transfers are not income or spending and must use accounts in the same
+  currency.
+- Keep API keys, bot tokens and webhook secrets in `backend/.env`, never in
+  frontend code or source control.
+- The app is for manual tracking and general educational assistance. It is not
+  connected to banks and does not provide professional financial advice.
+
+Out of scope
+------------
+Do not add double-entry accounting, audit history, advanced analytics, credit
+cards, loans, budgets, savings goals, recurring payments, bank synchronization,
+CSV/Excel import/export, subscriptions, Docker or CI unless specifically
+requested.
