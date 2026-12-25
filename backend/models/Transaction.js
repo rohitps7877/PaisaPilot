@@ -52,6 +52,12 @@ const transactionSchema = new mongoose.Schema({
         maxlength: 100,
         default: ""
     },
+    paymentMethod: {
+        type: String,
+        trim: true,
+        maxlength: 60,
+        default: ""
+    },
     notes: {
         type: String,
         trim: true,

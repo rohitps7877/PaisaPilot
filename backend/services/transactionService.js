@@ -186,6 +186,7 @@ async function createTransaction(userId, details, idempotencyKey) {
     let idempotencyHash
 
     if (idempotencyKey) {
+        // Webhook retries can safely reuse a key without saving a transaction twice.
         if (idempotencyKey.length > 128 || !/^[\w:-]+$/.test(idempotencyKey)) {
             throw createHttpError(400, "Invalid transaction request key")
         }
@@ -254,6 +255,7 @@ async function updateTransaction(userId, transactionId, details) {
         date: details.date ?? transaction.date,
         accountId: details.accountId ?? String(transaction.accountId),
         merchant: details.merchant ?? transaction.merchant,
+        paymentMethod: details.paymentMethod ?? transaction.paymentMethod,
         notes: details.notes ?? transaction.notes
     }
     const destinationAccountId = details.destinationAccountId

@@ -18,9 +18,65 @@ bank or provide professional financial advice.
 
 React sends validated requests to the Express API. The API reads and writes
 MongoDB records scoped to the signed-in user. Account balances are calculated
-from opening balances and saved transactions. Gemini receives only a small
-read-only summary, while Telegram verifies a one-time account link and reuses
-the same backend services for commands.
+from opening balances and saved transactions. Gemini receives a read-only
+summary; Telegram verifies a one-time account link and uses the same backend
+services to record transactions.
+
+## Code tour
+
+Start with one feature at a time. Most backend requests follow this path:
+
+1. A file in `frontend/src/components` displays a page and handles user input.
+2. A file in `frontend/src/services` sends the request with Axios.
+3. A backend file in `routes` matches the URL and applies middleware.
+4. A controller reads the request and calls a service.
+5. A service checks the rules and reads or writes a Mongoose model.
+6. The controller sends the result back to the page.
+
+Important folders:
+
+- `backend/models`: the MongoDB shapes for users, accounts, categories,
+  transactions, sessions, and Telegram links.
+- `backend/routes`: the API URLs.
+- `backend/controllers`: connect HTTP requests to backend services.
+- `backend/services`: the rules for sign-in, finance records, Gemini, and
+  Telegram.
+- `backend/middlewares`: shared request checks, including sign-in and input
+  validation.
+- `frontend/src/components`: the pages and reusable UI.
+- `frontend/src/services`: calls from React to the backend.
+- `frontend/src/utils`: shared helpers, including money formatting.
+
+## Main rules to remember
+
+- Passwords are hashed before they are saved. Session tokens are random; the
+  database stores only their hashes.
+- An account balance is calculated from its opening balance and transactions.
+  Income adds to the selected account, an expense subtracts from it, and a
+  transfer subtracts from one account and adds to another.
+- Amounts are saved as integer minor units (for example, paise) to avoid
+  floating-point rounding errors. Totals are kept separate by currency.
+- A transaction must use an account and category belonging to the signed-in
+  user. Transactions have no delete route.
+- Telegram links a private chat using a short-lived code. Telegram additions
+  use the same transaction service as the web app, so validation and duplicate
+  request protection are shared.
+- Gemini gets a read-only snapshot of the user's balances and activity. It
+  cannot create or change records, and it should not guess payment methods
+  that were not recorded.
+
+## Interview questions to practice
+
+- **How does a balance change?** Start with the account's opening balance, then
+  add income, subtract expenses, and apply transfers to both accounts.
+- **Why store amounts as integers?** Integer paise/cents avoid decimal
+  rounding problems when adding and subtracting money.
+- **How is a user kept separate from other users?** Protected routes identify
+  the signed-in user, and services include that user's ID in database queries.
+- **How are Telegram retries handled?** Each Telegram update uses an
+  idempotency key, so retrying the same request does not create a duplicate.
+- **Can Gemini change financial records?** No. It receives a limited read-only
+  summary; record changes go through the normal validated transaction flow.
 
 ## Requirements
 
@@ -69,10 +125,10 @@ GEMINI_API_KEY=your_key_here
 4. Restart the backend and confirm its startup message says
    `Gemini assistant configured`. Then open **Gemini assistant** in PaisaPilot.
 
-The key stays on the backend. For each question, the backend sends Gemini a
-small summary of the signed-in user's account balances, monthly totals and
-eight latest transactions. The assistant cannot create or change financial
-records.
+The key stays on the backend. For each question, the backend sends Gemini the
+signed-in user's account balances, currency totals, this month's breakdowns,
+and up to 20 recent transactions. The assistant cannot create or change
+financial records.
 
 ## Telegram bot
 
@@ -102,15 +158,18 @@ Invoke-RestMethod `
 The bot understands ordinary messages as well as slash commands. For example:
 
 ```text
-What is my balance?
+What is my total available balance?
 How much did I spend this month?
-Add expense 20 rupees in Food
+Add expense 20 rupees in Food from Cash using Google Pay
 Add income 500 rupees in Salary from Main account
 ```
 
 For a natural-language income or expense, use an existing category name. If
 you have more than one active account, include `from Account name`; if you have
-only one, the bot uses it automatically. You can also use `/balance`,
+only one, the bot uses it automatically. Add `using Payment method` to record
+the payment app or method, such as Google Pay, PhonePe, or cash. An expense
+reduces the selected account balance. Payment methods are optional and are
+never inferred when they were not recorded. You can also use `/balance`,
 `/summary`, and `/ask question`, or the explicit add command:
 
 ```text

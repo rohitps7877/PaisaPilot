@@ -3,6 +3,28 @@ const Account = require("../models/Account")
 const Transaction = require("../models/Transaction")
 const createHttpError = require("../utils/httpError")
 
+function getBalanceTotals(accounts) {
+    const totals = new Map()
+
+    // Keep currencies separate; adding USD and INR would not make a useful total.
+    for (const account of accounts) {
+        const amountMinor = (totals.get(account.currency) || 0n)
+            + BigInt(account.currentBalanceMinor)
+
+        if (amountMinor > BigInt(Number.MAX_SAFE_INTEGER)
+            || amountMinor < BigInt(Number.MIN_SAFE_INTEGER)) {
+            throw createHttpError(422, `Your total ${account.currency} balance is outside the supported range`)
+        }
+
+        totals.set(account.currency, amountMinor)
+    }
+
+    return Array.from(totals, ([currency, amountMinor]) => ({
+        currency,
+        amountMinor: Number(amountMinor)
+    })).sort((left, right) => left.currency.localeCompare(right.currency))
+}
+
 async function getAccounts(userId) {
     const accounts = await Account.find({ userId, archivedAt: null })
         .sort({ name: 1 })
@@ -25,6 +47,7 @@ async function getAccounts(userId) {
             .select("type amountMinor accountId destinationAccountId")
             .lean()
 
+        // Calculate balances from the opening amount and each saved transaction.
         for (const transaction of transactions) {
             const amount = BigInt(transaction.amountMinor)
             const sourceId = String(transaction.accountId)
@@ -131,6 +154,7 @@ async function archiveAccount(userId, accountId) {
 }
 
 module.exports = {
+    getBalanceTotals,
     getAccounts,
     createAccount,
     updateAccount,

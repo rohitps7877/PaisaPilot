@@ -17,6 +17,7 @@ async function createLinkCode(userId) {
     const code = crypto.randomBytes(8).toString("hex").toUpperCase()
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000)
 
+    // Store only a hash so the temporary link code cannot be reused from the database.
     await TelegramConnection.findOneAndUpdate(
         { userId },
         {
@@ -54,11 +55,13 @@ function parseAddCommand(text) {
         categoryName,
         accountName,
         merchant: sections.shift() || "",
+        paymentMethod: "",
         notes: sections.join(" | ")
     }
 }
 
 function parseNaturalAddMessage(text) {
+    // Example: "add expense 20 rupees in Food from Cash using Google Pay".
     const match = text.match(
         /^\s*(?:please\s+)?add\s+(expense|income)\s+(?:₹|rs\.?\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:rupees?|rs\.?|₹)?\s*(.*)$/i
     )
@@ -70,7 +73,7 @@ function parseNaturalAddMessage(text) {
     const type = match[1].toLowerCase()
     const details = match[3].trim()
     const categoryAndAccount = details.match(
-        /^(?:in|for|on)\s+(.+?)(?:\s+(?:from|using)\s+(.+))?$/i
+        /^(?:in|for|on)\s+(.+?)(?:\s+from\s+(.+?))?(?:\s+(?:via|using|through|paid with)\s+(.+))?$/i
     )
 
     if (!categoryAndAccount) {
@@ -78,7 +81,8 @@ function parseNaturalAddMessage(text) {
             type,
             amount: match[2].replace(/,/g, ""),
             categoryName: "",
-            accountName: ""
+            accountName: "",
+            paymentMethod: ""
         }
     }
 
@@ -86,21 +90,31 @@ function parseNaturalAddMessage(text) {
         type,
         amount: match[2].replace(/,/g, ""),
         categoryName: categoryAndAccount[1].trim(),
-        accountName: categoryAndAccount[2]?.trim() || ""
+        accountName: categoryAndAccount[2]?.trim() || "",
+        paymentMethod: categoryAndAccount[3]?.trim() || ""
     }
 }
 
 function isBalanceQuestion(text) {
-    return /\b(?:balance|how much (?:money )?(?:do i have|have i got)|what(?:'s| is) my (?:account )?balance)\b/i
+    const asksForBalance = /\b(?:balance|how much (?:money )?(?:do i have|have i got)|what(?:'s| is) my (?:account )?balance)\b/i
         .test(text)
+    return asksForBalance && !hasDetailedScope(text)
 }
 
 function isSummaryQuestion(text) {
-    return /\b(?:summary|this month|monthly (?:income|spending)|income and spending)\b/i
+    const asksForSummary = /\b(?:summary|this month|monthly (?:income|spending)|income and spending)\b/i
+        .test(text)
+    return asksForSummary && !hasDetailedScope(text)
+}
+
+function hasDetailedScope(text) {
+    // Detailed questions go to Gemini so it can use account and category context.
+    return /\b(?:in|on|from|for|using|via|through|account|cash|bank|wallet|category|upi|phonepe|paytm|google pay|gpay)\b/i
         .test(text)
 }
 
 function amountToMinorUnits(value, currency) {
+    // BigInt keeps decimal currency conversion exact; floating-point math can round.
     const digits = new Intl.NumberFormat("en", {
         style: "currency",
         currency
@@ -230,7 +244,11 @@ async function replyWithBalance(userId, chatId) {
     const lines = accounts.map((account) => (
         `${account.name}: ${formatMinorUnits(account.currentBalanceMinor, account.currency)}`
     ))
-    await sendMessage(chatId, `Your current balances:\n${lines.join("\n")}`)
+    const totals = accountService.getBalanceTotals(accounts)
+    const totalLines = totals.map((total) => (
+        `Total available in ${total.currency}: ${formatMinorUnits(total.amountMinor, total.currency)}`
+    ))
+    await sendMessage(chatId, `Your current balances:\n${lines.join("\n")}\n\n${totalLines.join("\n")}`)
 }
 
 async function replyWithSummary(userId, chatId) {
@@ -310,6 +328,7 @@ async function addTransaction(userId, chatId, updateId, input, date) {
         accountId: String(matchingAccounts[0]._id),
         categoryId: String(matchingCategories[0]._id),
         merchant: input.merchant,
+        paymentMethod: input.paymentMethod,
         notes: input.notes
     })
 
@@ -325,7 +344,7 @@ async function addTransaction(userId, chatId, updateId, input, date) {
     )
     await sendMessage(
         chatId,
-        `Saved ${input.type}: ${formatMinorUnits(amountMinor, matchingAccounts[0].currency)} in ${input.categoryName}.`
+        `Saved ${input.type}: ${formatMinorUnits(amountMinor, matchingAccounts[0].currency)} in ${input.categoryName}, ${input.type === "expense" ? "from" : "to"} ${matchingAccounts[0].name}${input.paymentMethod ? ` using ${input.paymentMethod}` : ""}.`
     )
 }
 
@@ -354,7 +373,7 @@ async function handleUpdate(update) {
     if (name === "start" || name === "help") {
         await sendMessage(
             message.chat.id,
-            "You can message me normally:\n• “What is my balance?”\n• “Add expense 20 rupees in Food”\n• “How much did I spend this month?”\n\nCommands: /balance, /summary, /add expense 20 | Food | Main account | Shop | Note, /ask your question\n/link CODE connects your PaisaPilot account."
+            "You can message me normally:\n• “What is my total available balance?”\n• “Add expense 20 rupees in Food from Cash using Google Pay”\n• “How much did I spend this month?”\n\nFor expenses, I use the account after “from” and payment method after “using”. If you have multiple accounts, include the account name.\n\nCommands: /balance, /summary, /add expense 20 | Food | Main account | Shop | Note, /ask your question\n/link CODE connects your PaisaPilot account."
         )
         return
     }
@@ -395,8 +414,6 @@ async function handleUpdate(update) {
             parseNaturalAddMessage(message.text),
             new Date(message.date * 1000)
         )
-    } else if (name === "ask" && commandArguments.length > 500) {
-        await sendMessage(message.chat.id, "Keep your question under 500 characters.")
     } else if ((name === "ask" && commandArguments) || !name) {
         const question = name === "ask" ? commandArguments : message.text
 

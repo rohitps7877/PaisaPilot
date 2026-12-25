@@ -44,6 +44,7 @@ const transactionFields = {
     destinationAccountId: objectIdSchema.optional(),
     categoryId: objectIdSchema.optional(),
     merchant: z.string().trim().max(100).optional().default(""),
+    paymentMethod: z.string().trim().max(60).optional().default(""),
     notes: z.string().trim().max(500).optional().default("")
 }
 
@@ -89,6 +90,7 @@ const transactionUpdateSchema = z.object({
     destinationAccountId: objectIdSchema.optional(),
     categoryId: objectIdSchema.optional(),
     merchant: z.string().trim().max(100).optional(),
+    paymentMethod: z.string().trim().max(60).optional(),
     notes: z.string().trim().max(500).optional()
 }).refine((transaction) => Object.keys(transaction).length > 0, {
     message: "Change at least one transaction detail"

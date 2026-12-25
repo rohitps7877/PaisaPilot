@@ -25,6 +25,7 @@ const initialForm = {
     destinationAccountId: '',
     categoryId: '',
     merchant: '',
+    paymentMethod: '',
     notes: ''
 };
 
@@ -116,6 +117,7 @@ function TransactionsPage() {
                 date: form.date,
                 accountId: form.accountId,
                 merchant: form.merchant,
+                paymentMethod: form.paymentMethod,
                 notes: form.notes
             };
 
@@ -292,6 +294,12 @@ function TransactionsPage() {
                                 <label className={labelClass} htmlFor="merchant">{form.type === 'income' ? 'From (optional)' : 'Name or place (optional)'}</label>
                                 <input className={inputClass} id="merchant" maxLength={100} name="merchant" onChange={handleChange} placeholder="e.g. Grocery store" value={form.merchant} />
                             </div>
+                            {form.type !== 'transfer' && (
+                                <div>
+                                    <label className={labelClass} htmlFor="paymentMethod">Payment method (optional)</label>
+                                    <input className={inputClass} id="paymentMethod" maxLength={60} name="paymentMethod" onChange={handleChange} placeholder="e.g. Google Pay, PhonePe, cash" value={form.paymentMethod} />
+                                </div>
+                            )}
                             <div>
                                 <label className={labelClass} htmlFor="notes">Note (optional)</label>
                                 <textarea className={`${inputClass} min-h-20 resize-y`} id="notes" maxLength={500} name="notes" onChange={handleChange} placeholder="Add a detail to remember" value={form.notes} />
@@ -376,8 +384,13 @@ function TransactionRow({ transaction }) {
                         {' · '}
                         {isTransfer
                             ? `${transaction.accountId?.name || 'Account'} to ${transaction.destinationAccountId?.name || 'Account'}`
-                            : `${transaction.categoryId?.name || 'No category'} · ${transaction.accountId?.name || 'Account'}`}
+                            : `${transaction.categoryId?.name || 'No category'} · ${isIncome ? 'Into' : 'Paid from'} ${transaction.accountId?.name || 'Account'}`}
                     </span>
+                    {transaction.paymentMethod && (
+                        <span className="mt-1 block truncate text-xs text-gray-500">
+                            {isIncome ? 'Received via' : 'Paid using'} {transaction.paymentMethod}
+                        </span>
+                    )}
                     {transaction.notes && <span className="mt-1 block truncate text-xs text-gray-500">{transaction.notes}</span>}
                 </span>
             </div>
