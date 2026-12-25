@@ -8,7 +8,10 @@ if (!process.env.MONGODB_URI) {
 const {
     amountToMinorUnits,
     formatMinorUnits,
-    parseAddCommand
+    isBalanceQuestion,
+    isSummaryQuestion,
+    parseAddCommand,
+    parseNaturalAddMessage
 } = require("../services/telegramService")
 
 test("Telegram add command parses the type, amount, category, account and note", () => {
@@ -28,6 +31,35 @@ test("Telegram add command parses the type, amount, category, account and note",
 test("Telegram add command rejects missing fields and unsupported transaction types", () => {
     assert.equal(parseAddCommand("/add transfer 100 | Savings | Main"), null)
     assert.equal(parseAddCommand("/add expense 100"), null)
+})
+
+test("Telegram natural add message parses amount, category and optional account", () => {
+    assert.deepEqual(
+        parseNaturalAddMessage("Add expense 20 rupees in Food"),
+        {
+            type: "expense",
+            amount: "20",
+            categoryName: "Food",
+            accountName: ""
+        }
+    )
+    assert.deepEqual(
+        parseNaturalAddMessage("add income ₹1,000 in Salary from Main account"),
+        {
+            type: "income",
+            amount: "1000",
+            categoryName: "Salary",
+            accountName: "Main account"
+        }
+    )
+})
+
+test("Telegram recognizes balance and monthly summary questions", () => {
+    assert.equal(isBalanceQuestion("What is my balance?"), true)
+    assert.equal(isBalanceQuestion("How much money do I have?"), true)
+    assert.equal(isSummaryQuestion("How much did I spend this month?"), true)
+    assert.equal(isSummaryQuestion("Show my monthly income"), true)
+    assert.equal(isBalanceQuestion("Tell me about food"), false)
 })
 
 test("Telegram amount parser converts decimal currency values without floating point math", () => {

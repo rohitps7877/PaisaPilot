@@ -99,16 +99,31 @@ Invoke-RestMethod `
 5. Sign in to PaisaPilot, open **Telegram bot**, generate a link code, then send
    `/link CODE` to your bot in a private Telegram chat.
 
-The bot supports `/balance`, `/summary`, `/ask question`, and:
+The bot understands ordinary messages as well as slash commands. For example:
+
+```text
+What is my balance?
+How much did I spend this month?
+Add expense 20 rupees in Food
+Add income 500 rupees in Salary from Main account
+```
+
+For a natural-language income or expense, use an existing category name. If
+you have more than one active account, include `from Account name`; if you have
+only one, the bot uses it automatically. You can also use `/balance`,
+`/summary`, and `/ask question`, or the explicit add command:
 
 ```text
 /add expense 120.50 | Food | Main account | Grocery shop | Optional note
 ```
 
 Use `income` instead of `expense` to record money received. The account and
-category names must match names in PaisaPilot. Bot commands only work in the
-linked private chat. Keep the bot token and webhook secret out of source
-control; never commit `backend/.env`.
+category names must match names in PaisaPilot. Questions that are not balance
+or monthly-summary requests are answered by Gemini using your PaisaPilot
+financial summary. The bot cannot change records except when you explicitly
+ask it to add an income or expense. Bot messages only work in the linked
+private chat. Keep the bot token and webhook secret out of source control;
+never commit `backend/.env`.
 
 ## Tests and build
 

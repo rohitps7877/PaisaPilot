@@ -58,6 +58,48 @@ function parseAddCommand(text) {
     }
 }
 
+function parseNaturalAddMessage(text) {
+    const match = text.match(
+        /^\s*(?:please\s+)?add\s+(expense|income)\s+(?:₹|rs\.?\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:rupees?|rs\.?|₹)?\s*(.*)$/i
+    )
+
+    if (!match) {
+        return null
+    }
+
+    const type = match[1].toLowerCase()
+    const details = match[3].trim()
+    const categoryAndAccount = details.match(
+        /^(?:in|for|on)\s+(.+?)(?:\s+(?:from|using)\s+(.+))?$/i
+    )
+
+    if (!categoryAndAccount) {
+        return {
+            type,
+            amount: match[2].replace(/,/g, ""),
+            categoryName: "",
+            accountName: ""
+        }
+    }
+
+    return {
+        type,
+        amount: match[2].replace(/,/g, ""),
+        categoryName: categoryAndAccount[1].trim(),
+        accountName: categoryAndAccount[2]?.trim() || ""
+    }
+}
+
+function isBalanceQuestion(text) {
+    return /\b(?:balance|how much (?:money )?(?:do i have|have i got)|what(?:'s| is) my (?:account )?balance)\b/i
+        .test(text)
+}
+
+function isSummaryQuestion(text) {
+    return /\b(?:summary|this month|monthly (?:income|spending)|income and spending)\b/i
+        .test(text)
+}
+
 function amountToMinorUnits(value, currency) {
     const digits = new Intl.NumberFormat("en", {
         style: "currency",
@@ -205,11 +247,14 @@ async function replyWithSummary(userId, chatId) {
     await sendMessage(chatId, `This month's summary:\n${lines.join("\n")}\nTransfers are not included.`)
 }
 
-async function addTransaction(userId, chatId, updateId, text, date) {
-    const input = parseAddCommand(text)
-
+async function addTransaction(userId, chatId, updateId, input, date) {
     if (!input) {
-        await sendMessage(chatId, "Use: /add expense 120.50 | Food | Main account | Shop | Optional note")
+        await sendMessage(chatId, "Try: add expense 20 rupees in Food. You can include an account, for example: add expense 20 rupees in Food from Main account.")
+        return
+    }
+
+    if (!input.categoryName) {
+        await sendMessage(chatId, "Tell me the category too. For example: add expense 20 rupees in Food.")
         return
     }
 
@@ -217,20 +262,35 @@ async function addTransaction(userId, chatId, updateId, text, date) {
         Account.find({ userId, archivedAt: null }).select("_id name currency").lean(),
         Category.find({ userId, type: input.type, archivedAt: null }).select("_id name").lean()
     ])
-    const matchingAccounts = accounts.filter(
-        (account) => account.name.toLowerCase() === input.accountName.toLowerCase()
-    )
+    const matchingAccounts = input.accountName
+        ? accounts.filter((account) => account.name.toLowerCase() === input.accountName.toLowerCase())
+        : accounts
     const matchingCategories = categories.filter(
         (category) => category.name.toLowerCase() === input.categoryName.toLowerCase()
     )
 
+    if (accounts.length === 0) {
+        await sendMessage(chatId, "You do not have an active account yet. Add one in PaisaPilot first.")
+        return
+    }
+
+    if (!input.accountName && matchingAccounts.length > 1) {
+        const accountNames = matchingAccounts.map((account) => account.name).join(", ")
+        await sendMessage(chatId, `Which account should I use? Your accounts are: ${accountNames}.\nTry: add expense ${input.amount} rupees in ${input.categoryName} from Account name.`)
+        return
+    }
+
     if (matchingAccounts.length !== 1) {
-        await sendMessage(chatId, "Account not found or name is ambiguous. Check the account name in PaisaPilot.")
+        await sendMessage(chatId, "I couldn't find that account. Check its name in PaisaPilot and try again.")
         return
     }
 
     if (matchingCategories.length !== 1) {
-        await sendMessage(chatId, `Category not found. Add a ${input.type} category in PaisaPilot first.`)
+        const availableCategories = categories.map((category) => category.name)
+        const categoryMessage = availableCategories.length > 0
+            ? `Available ${input.type} categories: ${availableCategories.join(", ")}.`
+            : `Add an ${input.type} category in PaisaPilot first.`
+        await sendMessage(chatId, `I couldn't find a ${input.type} category named "${input.categoryName}". ${categoryMessage}`)
         return
     }
 
@@ -294,7 +354,7 @@ async function handleUpdate(update) {
     if (name === "start" || name === "help") {
         await sendMessage(
             message.chat.id,
-            "PaisaPilot commands:\n/link CODE - link your account\n/balance - show account balances\n/summary - this month's income and spending\n/add expense 120.50 | Food | Main account | Shop | Note\n/ask your question - ask Gemini about your finances"
+            "You can message me normally:\n• “What is my balance?”\n• “Add expense 20 rupees in Food”\n• “How much did I spend this month?”\n\nCommands: /balance, /summary, /add expense 20 | Food | Main account | Shop | Note, /ask your question\n/link CODE connects your PaisaPilot account."
         )
         return
     }
@@ -320,14 +380,33 @@ async function handleUpdate(update) {
             connection.userId,
             message.chat.id,
             update.update_id,
-            message.text,
+            parseAddCommand(message.text),
+            new Date(message.date * 1000)
+        )
+    } else if (!name && isBalanceQuestion(message.text)) {
+        await replyWithBalance(connection.userId, message.chat.id)
+    } else if (!name && isSummaryQuestion(message.text)) {
+        await replyWithSummary(connection.userId, message.chat.id)
+    } else if (!name && /^\s*(?:please\s+)?add\s+(?:expense|income)\b/i.test(message.text)) {
+        await addTransaction(
+            connection.userId,
+            message.chat.id,
+            update.update_id,
+            parseNaturalAddMessage(message.text),
             new Date(message.date * 1000)
         )
     } else if (name === "ask" && commandArguments.length > 500) {
         await sendMessage(message.chat.id, "Keep your question under 500 characters.")
-    } else if (name === "ask" && commandArguments) {
+    } else if ((name === "ask" && commandArguments) || !name) {
+        const question = name === "ask" ? commandArguments : message.text
+
+        if (question.length > 500) {
+            await sendMessage(message.chat.id, "Keep your question under 500 characters.")
+            return
+        }
+
         const reply = await geminiService.askGemini(connection.userId, [
-            { role: "user", text: commandArguments }
+            { role: "user", text: question }
         ])
         await sendMessage(message.chat.id, reply)
     } else if (name === "ask") {
@@ -342,5 +421,8 @@ module.exports = {
     createLinkCode,
     formatMinorUnits,
     handleUpdate,
-    parseAddCommand
+    isBalanceQuestion,
+    isSummaryQuestion,
+    parseAddCommand,
+    parseNaturalAddMessage
 }
