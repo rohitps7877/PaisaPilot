@@ -28,6 +28,7 @@ const telegramConnectionSchema = new mongoose.Schema({
     timestamps: true
 })
 
+// Each PaisaPilot user and Telegram user can have only one active link.
 telegramConnectionSchema.index({ userId: 1 }, { unique: true })
 telegramConnectionSchema.index({ telegramUserId: 1 }, {
     unique: true,

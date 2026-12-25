@@ -164,6 +164,10 @@ Invoke-RestMethod `
 5. Sign in to PaisaPilot, open **Telegram bot**, generate a link code, then send
    `/link CODE` to your bot in a private Telegram chat.
 
+One Telegram chat can be linked to one PaisaPilot login at a time. Sending a
+new valid `/link CODE` from that chat moves the link to the new login and
+unlinks the previous one. Generate another code to switch back.
+
 The bot understands ordinary messages as well as slash commands. For example:
 
 ```text

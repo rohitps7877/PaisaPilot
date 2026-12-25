@@ -194,31 +194,62 @@ async function linkTelegramAccount(message, code) {
     }
 
     try {
-        const connection = await TelegramConnection.findOneAndUpdate(
-            {
-                linkCodeHash: hashLinkCode(code.toUpperCase()),
-                linkCodeExpiresAt: { $gt: new Date() }
-            },
-            {
-                $set: {
-                    telegramUserId: String(message.from.id),
-                    chatId: String(message.chat.id),
-                    linkCodeHash: null,
-                    linkCodeExpiresAt: null
-                }
-            },
-            { new: true }
-        )
+        const linkCodeHash = hashLinkCode(code.toUpperCase())
+        const telegramUserId = String(message.from.id)
+        const targetConnection = await TelegramConnection.findOne({
+            linkCodeHash,
+            linkCodeExpiresAt: { $gt: new Date() }
+        }).select("userId telegramUserId")
 
-        if (!connection) {
+        if (!targetConnection) {
             await sendMessage(message.chat.id, "That link code is invalid or expired. Generate a new code in PaisaPilot.")
             return
         }
 
-        await sendMessage(message.chat.id, "Your Telegram account is now linked to PaisaPilot. Send /help to see what I can do.")
+        if (targetConnection.telegramUserId
+            && targetConnection.telegramUserId !== telegramUserId) {
+            await sendMessage(message.chat.id, "This PaisaPilot account is already linked to a different Telegram account.")
+            return
+        }
+
+        const codeUsed = await TelegramConnection.findOneAndUpdate(
+            {
+                _id: targetConnection._id,
+                linkCodeHash,
+                linkCodeExpiresAt: { $gt: new Date() }
+            },
+            { $set: { linkCodeHash: null, linkCodeExpiresAt: null } },
+            { new: true }
+        ).select("userId")
+
+        if (!codeUsed) {
+            await sendMessage(message.chat.id, "That link code is invalid or expired. Generate a new code in PaisaPilot.")
+            return
+        }
+
+        const previousConnection = await TelegramConnection.findOneAndUpdate(
+            {
+                telegramUserId,
+                userId: { $ne: codeUsed.userId }
+            },
+            { $set: { telegramUserId: null, chatId: null } },
+            { new: false }
+        ).select("_id")
+
+        await TelegramConnection.findByIdAndUpdate(codeUsed._id, {
+            $set: {
+                telegramUserId,
+                chatId: String(message.chat.id)
+            }
+        })
+
+        const confirmation = previousConnection
+            ? "Your Telegram chat is now linked to the new PaisaPilot account. The previous account has been unlinked."
+            : "Your Telegram chat is now linked to PaisaPilot. Send /help to see what I can do."
+        await sendMessage(message.chat.id, confirmation)
     } catch (error) {
         if (error.code === 11000) {
-            await sendMessage(message.chat.id, "This Telegram account is already linked to another PaisaPilot account.")
+            await sendMessage(message.chat.id, "This Telegram or PaisaPilot account is linked elsewhere. Generate a new link code and try again.")
             return
         }
 
