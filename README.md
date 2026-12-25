@@ -110,6 +110,15 @@ npm run dev
 Open the local URL printed by Vite. The frontend proxies `/api` requests to the
 backend.
 
+## Deploy the frontend and backend
+
+The Vercel config in `frontend/vercel.json` forwards `/api/...` requests to the
+Render backend. This keeps API requests on the frontend's origin so the browser
+can use the session cookie normally. Set `NODE_ENV=production` in Render, then
+set the Vercel project's **Root Directory** to `frontend` so it reads that
+config file. Redeploy the frontend and backend after changing deployment
+settings.
+
 ## Gemini assistant
 
 1. Create a Gemini API key in Google AI Studio.
