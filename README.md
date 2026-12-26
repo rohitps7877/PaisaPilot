@@ -155,23 +155,51 @@ rest of the app can still be used, but assistant requests will not work.
 4. Sign in to PaisaPilot, open the Telegram page, generate a link code, then
    message `/link CODE` to your bot in a private chat.
 
-The bot supports `/balance`, `/summary`, and `/ask your question`. It also
-understands messages such as:
+The bot supports the following commands:
+
+- `/balance`, `/accounts`, or `/total` — show every active account balance and totals per
+  currency.
+- `/summary` — show current-month income and spending.
+- `/summary year 2025` or `/summary month 2025-12` — choose a year or month.
+  Add `expense` or `income` after `/summary` to filter, for example
+  `/summary expense year 2025`.
+- `/transactions` or `/recent` — show the 10 most recent transactions.
+- `/categories` — list income and expense categories.
+- `/transfer 50 | Cash | Saving account | Optional note` — transfer between
+  two accounts with the same currency.
+- `/add expense 20 | Food | Cash | Shop | Optional note` — add an expense; use
+  `income` instead to add income.
+- `/ask your question` — ask Gemini a question about your recorded finances.
+- `/start` or `/help` — show the bot guide again.
+- `/link CODE` — link a private Telegram chat to a PaisaPilot account.
+
+You can also write natural-language messages:
 
 ```text
 What is my total available balance?
 How much did I spend this month?
+How much did I spend this year?
+How much did I spend in 2025?
+Show my latest transactions
 Add expense 20 rupees in Food from Cash using Google Pay
 Add income 500 rupees in Salary from Main account
-Add money 0.50 rupee in Bank account
+Add money 0.50 rupee in Saving account from Mohit
+Transfer 50 rupees from Cash to Saving account
 ```
 
 Use an existing category name when adding an income or expense. If there is
 more than one active account, include `from Account name`. Payment methods are
 optional and are not guessed if you do not provide one.
-The shortcut `add money` records income in the default `Other` income category;
-use `add income ... in Category from Account` when you want to choose a category.
-After a successful link, the bot sends a guide with these commands and examples.
+The shortcut `add money` records income in the default `Other` income category.
+In `add money ... in Account from Person`, the account name after `in` is the
+destination account and the optional person/source after `from` is saved with
+the transaction. Use `add income ... in Category from Account` when you want to
+choose a category.
+Transfers require two different accounts with the same currency. They change
+account balances but are not counted as income or spending. Balance totals
+combine all active accounts in each currency, but different currencies are not
+converted or added together. After a successful link, the bot sends a guide with
+these commands and examples; send `/help` to show it again.
 
 ## Environment variables
 

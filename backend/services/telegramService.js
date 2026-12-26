@@ -12,10 +12,23 @@ const { transactionCreateSchema } = require("./financeValidation")
 const telegramHelpMessage = [
     "How to use the PaisaPilot bot:",
     "",
-    "/balance - show your account balances",
+    "/balance, /accounts, /total - show account balances and totals by currency",
     "/summary - show this month's income and spending",
+    "/summary year 2025 - show a year's totals",
+    "/summary month 2025-12 - show a month's totals",
+    "/summary expense year 2025 - show only expenses for a year",
+    "/transactions, /recent - show your 10 latest transactions",
+    "/categories - list your income and expense categories",
+    "/transfer 50 | Cash | Saving account | Optional note",
     "/ask your question - ask Gemini about your recorded finances",
-    "/help - show this guide again",
+    "/start, /help - show this guide again",
+    "/link CODE - connect your PaisaPilot account",
+    "",
+    "You can ask naturally too:",
+    "How much did I spend this year?",
+    "How much did I spend in 2025?",
+    "Show my latest transactions",
+    "Transfer 50 rupees from Cash to Saving account",
     "",
     "Add an expense:",
     "Add expense 20 rupees in Food from Cash using Google Pay",
@@ -24,14 +37,17 @@ const telegramHelpMessage = [
     "Add income 500 rupees in Salary from Main account",
     "",
     "Quickly add money as income:",
-    "Add money 0.50 rupee in Bank account",
+    "Add money 0.50 rupee in Saving account from Mohit",
     "This uses the Other income category. To choose a category, say 'add income' and include its name.",
+    "In this format, 'in' names the account and optional 'from' names the person or source.",
     "",
     "You can also use /add expense 20 | Food | Main account | Shop | Note",
     "Replace expense with income to add income. Use an existing category and account name.",
     "Income increases the account; an expense reduces it. If you have multiple accounts, include 'from Account name'.",
     "Add 'using Payment method' to an expense if you want to record it. Payment method is optional.",
-    "The bot works only in your linked private chat. It can add income and expenses, but not transfers."
+    "Transfers need two different accounts in the same currency. They change balances but are not income or spending.",
+    "Balance totals combine accounts in the same currency. Different currencies are never added together.",
+    "The bot works only in your linked private chat."
 ].join("\n")
 
 function hashLinkCode(code) {
@@ -85,6 +101,29 @@ function parseAddCommand(text) {
     }
 }
 
+function parseTransferCommand(text) {
+    const sections = text.split("|").map((section) => section.trim())
+    const commandParts = sections.shift().split(/\s+/)
+
+    if (commandParts.length !== 2 || commandParts[0].split("@")[0].toLowerCase() !== "/transfer") {
+        return null
+    }
+
+    const sourceAccountName = sections.shift()
+    const destinationAccountName = sections.shift()
+
+    if (!sourceAccountName || !destinationAccountName) {
+        return null
+    }
+
+    return {
+        amount: commandParts[1],
+        sourceAccountName,
+        destinationAccountName,
+        notes: sections.join(" | ")
+    }
+}
+
 function parseNaturalAddMessage(text) {
     // Examples: "add expense 20 rupees in Food from Cash" and "add money 0.50 rupee in Bank".
     const match = text.match(
@@ -101,16 +140,17 @@ function parseNaturalAddMessage(text) {
     const details = match[3].trim()
 
     if (match[1].toLowerCase() === "money") {
-        const accountAndPayment = details.match(
-            /^(?:in|to)\s+(.+?)(?:\s+(?:via|using|through|paid with)\s+(.+))?$/i
+        const accountSourceAndPayment = details.match(
+            /^(?:in|to)\s+(.+?)(?:\s+from\s+(.+?))?(?:\s+(?:via|using|through|paid with)\s+(.+))?$/i
         )
 
         return {
             type,
             amount: match[2].replace(/,/g, ""),
             categoryName: "Other",
-            accountName: accountAndPayment?.[1].trim() || "",
-            paymentMethod: accountAndPayment?.[2]?.trim() || ""
+            accountName: accountSourceAndPayment?.[1].trim() || "",
+            merchant: accountSourceAndPayment?.[2]?.trim() || "",
+            paymentMethod: accountSourceAndPayment?.[3]?.trim() || ""
         }
     }
 
@@ -137,16 +177,174 @@ function parseNaturalAddMessage(text) {
     }
 }
 
+function parseNaturalTransferMessage(text) {
+    const match = text.match(
+        /^\s*(?:please\s+)?(?:transfer|move)(?:\s+money)?\s+(?:₹|rs\.?\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:rupees?|rs\.?|₹)?\s+from\s+(.+?)\s+to\s+(.+?)(?:\s+for\s+(.+))?$/i
+    )
+
+    if (!match) {
+        return null
+    }
+
+    return {
+        amount: match[1].replace(/,/g, ""),
+        sourceAccountName: match[2].trim(),
+        destinationAccountName: match[3].trim(),
+        notes: match[4]?.trim() || ""
+    }
+}
+
 function isBalanceQuestion(text) {
-    const asksForBalance = /\b(?:balance|how much (?:money )?(?:do i have|have i got)|what(?:'s| is) my (?:account )?balance)\b/i
+    const asksForBalance = /\b(?:balances?|how much (?:money )?(?:do i have|have i got)|what(?:'s| is) my (?:account )?balance)\b/i
         .test(text)
-    return asksForBalance && !hasDetailedScope(text)
+    const asksForAllBalances = /\b(?:account balances?|balances? for (?:all|my) accounts?|(?:all|every) (?:of )?(?:my )?accounts?)\b/i
+        .test(text)
+    return asksForBalance && (!hasDetailedScope(text) || asksForAllBalances)
 }
 
 function isSummaryQuestion(text) {
-    const asksForSummary = /\b(?:summary|this month|monthly (?:income|spending)|income and spending)\b/i
+    const hasSummaryIntent = /\b(?:summary|spend|spent|spending|expenses?|income|earned|monthly|yearly|annually)\b/i
         .test(text)
-    return asksForSummary && !hasDetailedScope(text)
+    const hasTimePeriod = /\b(?:this|last|current|throughout the)?\s*(?:month|year|annually|yearly|monthly)\b|\b(?:19|20)\d{2}\b/i
+        .test(text)
+    const asksForIncomeAndSpending = /\b(?:income and spending|spending and income)\b/i.test(text)
+
+    return asksForIncomeAndSpending || (hasSummaryIntent && (hasTimePeriod || /\bsummary\b/i.test(text)))
+}
+
+function createSummaryRange(period, value, type, now, offset = 0) {
+    let start
+    let end
+
+    if (period === "year") {
+        const year = value ? Number(value) : now.getUTCFullYear() + offset
+        start = new Date(Date.UTC(year, 0, 1))
+        end = new Date(Date.UTC(year + 1, 0, 1))
+    } else {
+        let year = now.getUTCFullYear()
+        let month = now.getUTCMonth()
+
+        if (value) {
+            const [yearValue, monthValue] = value.split("-").map(Number)
+            year = yearValue
+            month = monthValue - 1
+        } else {
+            const monthStart = new Date(Date.UTC(year, month + offset, 1))
+            year = monthStart.getUTCFullYear()
+            month = monthStart.getUTCMonth()
+        }
+
+        start = new Date(Date.UTC(year, month, 1))
+        end = new Date(Date.UTC(year, month + 1, 1))
+    }
+
+    if (end > now) {
+        end = now
+    }
+
+    return {
+        start,
+        end,
+        type,
+        label: period === "year"
+            ? String(start.getUTCFullYear())
+            : new Intl.DateTimeFormat("en", {
+                month: "long",
+                year: "numeric",
+                timeZone: "UTC"
+            }).format(start)
+    }
+}
+
+function parseSummaryCommand(argumentsText, now = new Date()) {
+    const parts = argumentsText.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    let type
+    let period = "month"
+
+    if (parts[0] === "income" || parts[0] === "expense") {
+        type = parts.shift()
+    }
+
+    if (parts[0] === "month" || parts[0] === "year") {
+        period = parts.shift()
+    }
+
+    if (parts.length > 1) {
+        return null
+    }
+
+    const value = parts[0]
+
+    if (period === "year" && value && !/^\d{4}$/.test(value)) {
+        return null
+    }
+
+    if (period === "month" && value && !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
+        return null
+    }
+
+    return createSummaryRange(period, value, type, now)
+}
+
+function parseNaturalSummaryQuestion(text, now = new Date()) {
+    if (!isSummaryQuestion(text)) {
+        return null
+    }
+
+    const normalized = text.toLowerCase()
+    const asksAboutExpenses = /\b(?:expense|expenses|spend|spent|spending)\b/i.test(text)
+    const asksAboutIncome = /\b(?:income|earned)\b/i.test(text)
+    const type = asksAboutExpenses && asksAboutIncome
+        ? undefined
+        : asksAboutExpenses
+            ? "expense"
+            : asksAboutIncome
+                ? "income"
+                : undefined
+    const explicitMonth = normalized.match(/\b((?:19|20)\d{2}-(?:0[1-9]|1[0-2]))\b/)
+    const explicitYear = normalized.match(/\b((?:19|20)\d{2})\b/)
+
+    if (explicitMonth) {
+        return createSummaryRange("month", explicitMonth[1], type, now)
+    }
+
+    if (explicitYear) {
+        return createSummaryRange("year", explicitYear[1], type, now)
+    }
+
+    if (/\b(last|previous) year\b/i.test(text)) {
+        return createSummaryRange("year", undefined, type, now, -1)
+    }
+
+    if (/\b(?:year|yearly|annual|annually)\b/i.test(text)) {
+        return createSummaryRange("year", undefined, type, now)
+    }
+
+    if (/\b(last|previous) month\b/i.test(text)) {
+        return createSummaryRange("month", undefined, type, now, -1)
+    }
+
+    return createSummaryRange("month", undefined, type, now)
+}
+
+function isRecentTransactionsQuestion(text) {
+    const asksForRecentActivity = /\b(?:recent|latest|last(?: \d+)?|transaction history)\b/i.test(text)
+    const asksToListTransactions = /\b(?:show|list|view)\b.*\btransactions?\b/i.test(text)
+    return (asksForRecentActivity || asksToListTransactions) && /\btransactions?\b/i.test(text)
+}
+
+function isAccountsQuestion(text) {
+    return /\b(?:list|show|what|which)\b.*\baccounts?\b|\baccounts?\b.*\b(list|balances?)\b/i
+        .test(text)
+}
+
+function isCategoriesQuestion(text) {
+    return /\b(?:list|show|what|which)\b.*\bcategories\b|\bcategory list\b/i
+        .test(text)
+}
+
+function isHelpQuestion(text) {
+    return /^\s*(?:help|commands|what can you do)\s*[?.!]*\s*$/i.test(text)
 }
 
 function hasDetailedScope(text) {
@@ -321,21 +519,83 @@ async function replyWithBalance(userId, chatId) {
     const totalLines = totals.map((total) => (
         `Total available in ${total.currency}: ${formatMinorUnits(total.amountMinor, total.currency)}`
     ))
-    await sendMessage(chatId, `Your current balances:\n${lines.join("\n")}\n\n${totalLines.join("\n")}`)
+    await sendMessage(
+        chatId,
+        `Your current balances:\n${lines.join("\n")}\n\n${totalLines.join("\n")}\nTotals combine accounts with the same currency only.`
+    )
 }
 
-async function replyWithSummary(userId, chatId) {
-    const totals = await transactionService.getMonthlySummary(userId)
+async function replyWithRecentTransactions(userId, chatId) {
+    const { transactions } = await transactionService.getTransactions(userId, {
+        page: 1,
+        limit: 10
+    })
+
+    if (transactions.length === 0) {
+        await sendMessage(chatId, "You have no transactions yet.")
+        return
+    }
+
+    const lines = transactions.map((transaction) => {
+        const date = new Intl.DateTimeFormat("en", {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+            timeZone: "UTC"
+        }).format(new Date(transaction.date))
+        const amount = formatMinorUnits(transaction.amountMinor, transaction.currency)
+
+        if (transaction.type === "transfer") {
+            return `${date} - Transfer ${amount}: ${transaction.accountId?.name || "Account"} to ${transaction.destinationAccountId?.name || "Account"}`
+        }
+
+        const type = transaction.type === "income" ? "Income" : "Expense"
+        const category = transaction.categoryId?.name || "Uncategorized"
+        const account = transaction.accountId?.name || "Account"
+        const source = transaction.merchant ? ` (${transaction.merchant})` : ""
+        return `${date} - ${type} ${amount}: ${category} in ${account}${source}`
+    })
+
+    await sendMessage(chatId, `Your 10 latest transactions:\n${lines.join("\n")}`)
+}
+
+async function replyWithCategories(userId, chatId) {
+    const categories = await categoryService.getCategories(userId)
+    const incomeCategories = categories
+        .filter((category) => category.type === "income")
+        .map((category) => category.name)
+    const expenseCategories = categories
+        .filter((category) => category.type === "expense")
+        .map((category) => category.name)
+
+    await sendMessage(
+        chatId,
+        `Income categories: ${incomeCategories.join(", ") || "None"}\nExpense categories: ${expenseCategories.join(", ") || "None"}`
+    )
+}
+
+async function replyWithSummary(userId, chatId, request) {
+    const totals = await transactionService.getSummaryForRange(
+        userId,
+        request.start,
+        request.end,
+        request.type
+    )
 
     if (totals.length === 0) {
-        await sendMessage(chatId, "No income or spending has been recorded this month.")
+        const activity = request.type === "expense"
+            ? "expenses"
+            : request.type === "income"
+                ? "income"
+                : "income or spending"
+        await sendMessage(chatId, `No ${activity} was recorded for ${request.label}.`)
         return
     }
 
     const lines = totals.map((item) => (
         `${item._id.type === "income" ? "Income" : "Spending"}: ${formatMinorUnits(item.amountMinor, item._id.currency)}`
     ))
-    await sendMessage(chatId, `This month's summary:\n${lines.join("\n")}\nTransfers are not included.`)
+    await sendMessage(chatId, `Summary for ${request.label}:\n${lines.join("\n")}\nTransfers are not included.`)
 }
 
 async function addTransaction(userId, chatId, updateId, input, date) {
@@ -373,7 +633,11 @@ async function addTransaction(userId, chatId, updateId, input, date) {
     }
 
     if (matchingAccounts.length !== 1) {
-        await sendMessage(chatId, "I couldn't find that account. Check its name in PaisaPilot and try again.")
+        const accountNames = accounts.map((account) => account.name).join(", ")
+        await sendMessage(
+            chatId,
+            `I couldn't identify one active account named "${input.accountName}". Your active accounts are: ${accountNames}. Use an account name exactly as it appears in PaisaPilot.`
+        )
         return
     }
 
@@ -418,7 +682,88 @@ async function addTransaction(userId, chatId, updateId, input, date) {
     )
     await sendMessage(
         chatId,
-        `Saved ${input.type}: ${formatMinorUnits(amountMinor, matchingAccounts[0].currency)} in ${input.categoryName}, ${input.type === "expense" ? "from" : "to"} ${matchingAccounts[0].name}${input.paymentMethod ? ` using ${input.paymentMethod}` : ""}.`
+        `Saved ${input.type}: ${formatMinorUnits(amountMinor, matchingAccounts[0].currency)} in ${input.categoryName}, ${input.type === "expense" ? "from" : "to"} ${matchingAccounts[0].name}${input.type === "income" && input.merchant ? ` (source: ${input.merchant})` : ""}${input.paymentMethod ? ` using ${input.paymentMethod}` : ""}.`
+    )
+}
+
+async function transferMoney(userId, chatId, updateId, input, date) {
+    if (!input) {
+        await sendMessage(chatId, "Try: Transfer 50 rupees from Cash to Saving account, or /transfer 50 | Cash | Saving account | Optional note.")
+        return
+    }
+
+    const accounts = await Account.find({ userId, archivedAt: null })
+        .select("_id name currency")
+        .lean()
+
+    if (accounts.length < 2) {
+        await sendMessage(chatId, "Add at least two active accounts in PaisaPilot before recording a transfer.")
+        return
+    }
+
+    const sourceAccounts = accounts.filter(
+        (account) => account.name.toLowerCase() === input.sourceAccountName.toLowerCase()
+    )
+    const destinationAccounts = accounts.filter(
+        (account) => account.name.toLowerCase() === input.destinationAccountName.toLowerCase()
+    )
+
+    if (sourceAccounts.length !== 1 || destinationAccounts.length !== 1) {
+        const accountNames = accounts.map((account) => account.name).join(", ")
+        await sendMessage(
+            chatId,
+            `I couldn't identify both accounts. Active accounts: ${accountNames}. Use each account's exact name; rename duplicate account names in PaisaPilot if needed.`
+        )
+        return
+    }
+
+    const sourceAccount = sourceAccounts[0]
+    const destinationAccount = destinationAccounts[0]
+
+    if (String(sourceAccount._id) === String(destinationAccount._id)) {
+        await sendMessage(chatId, "Choose two different accounts for a transfer.")
+        return
+    }
+
+    if (sourceAccount.currency !== destinationAccount.currency) {
+        await sendMessage(
+            chatId,
+            `These accounts use different currencies (${sourceAccount.currency} and ${destinationAccount.currency}). Transfers require matching currencies.`
+        )
+        return
+    }
+
+    let amountMinor
+
+    try {
+        amountMinor = amountToMinorUnits(input.amount, sourceAccount.currency)
+    } catch (error) {
+        await sendMessage(chatId, error.message)
+        return
+    }
+
+    const parsed = transactionCreateSchema.safeParse({
+        type: "transfer",
+        amountMinor,
+        date,
+        accountId: String(sourceAccount._id),
+        destinationAccountId: String(destinationAccount._id),
+        notes: input.notes
+    })
+
+    if (!parsed.success) {
+        await sendMessage(chatId, parsed.error.issues[0].message)
+        return
+    }
+
+    await transactionService.createTransaction(
+        userId,
+        parsed.data,
+        `telegram-${updateId}`
+    )
+    await sendMessage(
+        chatId,
+        `Transferred ${formatMinorUnits(amountMinor, sourceAccount.currency)} from ${sourceAccount.name} to ${destinationAccount.name}.`
     )
 }
 
@@ -444,7 +789,7 @@ async function handleUpdate(update) {
 
     const { name, arguments: commandArguments } = getCommand(message.text.trim())
 
-    if (name === "start" || name === "help") {
+    if (name === "start" || name === "help" || (!name && isHelpQuestion(message.text))) {
         await sendMessage(message.chat.id, telegramHelpMessage)
         return
     }
@@ -461,10 +806,29 @@ async function handleUpdate(update) {
         return
     }
 
-    if (name === "balance") {
+    if (name === "balance" || name === "accounts" || name === "total") {
         await replyWithBalance(connection.userId, message.chat.id)
     } else if (name === "summary") {
-        await replyWithSummary(connection.userId, message.chat.id)
+        const request = parseSummaryCommand(commandArguments)
+
+        if (!request) {
+            await sendMessage(message.chat.id, "Use /summary, /summary year 2025, /summary month 2025-12, or /summary expense year 2025.")
+            return
+        }
+
+        await replyWithSummary(connection.userId, message.chat.id, request)
+    } else if (name === "transactions" || name === "recent") {
+        await replyWithRecentTransactions(connection.userId, message.chat.id)
+    } else if (name === "categories") {
+        await replyWithCategories(connection.userId, message.chat.id)
+    } else if (name === "transfer") {
+        await transferMoney(
+            connection.userId,
+            message.chat.id,
+            update.update_id,
+            parseTransferCommand(message.text),
+            new Date(message.date * 1000)
+        )
     } else if (name === "add") {
         await addTransaction(
             connection.userId,
@@ -476,7 +840,22 @@ async function handleUpdate(update) {
     } else if (!name && isBalanceQuestion(message.text)) {
         await replyWithBalance(connection.userId, message.chat.id)
     } else if (!name && isSummaryQuestion(message.text)) {
-        await replyWithSummary(connection.userId, message.chat.id)
+        const request = parseNaturalSummaryQuestion(message.text)
+        await replyWithSummary(connection.userId, message.chat.id, request)
+    } else if (!name && isRecentTransactionsQuestion(message.text)) {
+        await replyWithRecentTransactions(connection.userId, message.chat.id)
+    } else if (!name && isAccountsQuestion(message.text)) {
+        await replyWithBalance(connection.userId, message.chat.id)
+    } else if (!name && isCategoriesQuestion(message.text)) {
+        await replyWithCategories(connection.userId, message.chat.id)
+    } else if (!name && /^\s*(?:please\s+)?(?:transfer|move)(?:\s+money)?\b/i.test(message.text)) {
+        await transferMoney(
+            connection.userId,
+            message.chat.id,
+            update.update_id,
+            parseNaturalTransferMessage(message.text),
+            new Date(message.date * 1000)
+        )
     } else if (!name && /^\s*(?:please\s+)?add\s+(?:expense|income|money)\b/i.test(message.text)) {
         await addTransaction(
             connection.userId,
@@ -512,5 +891,9 @@ module.exports = {
     isBalanceQuestion,
     isSummaryQuestion,
     parseAddCommand,
-    parseNaturalAddMessage
+    parseNaturalAddMessage,
+    parseNaturalSummaryQuestion,
+    parseNaturalTransferMessage,
+    parseSummaryCommand,
+    parseTransferCommand
 }

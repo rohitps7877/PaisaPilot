@@ -153,15 +153,14 @@ async function getTransaction(userId, transactionId) {
     return transaction
 }
 
-async function getMonthlySummary(userId, date = new Date()) {
-    const start = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1))
+async function getSummaryForRange(userId, start, end, type) {
     const totals = await Transaction.aggregate([
         {
             $match: {
                 userId,
                 voidedAt: null,
-                date: { $gte: start, $lt: date },
-                type: { $in: ["income", "expense"] }
+                date: { $gte: start, $lt: end },
+                type: type || { $in: ["income", "expense"] }
             }
         },
         {
@@ -175,11 +174,16 @@ async function getMonthlySummary(userId, date = new Date()) {
 
     for (const item of totals) {
         if (!Number.isSafeInteger(item.amountMinor)) {
-            throw createHttpError(422, "A monthly total is outside the supported amount range")
+            throw createHttpError(422, "A summary total is outside the supported amount range")
         }
     }
 
     return totals
+}
+
+async function getMonthlySummary(userId, date = new Date()) {
+    const start = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1))
+    return getSummaryForRange(userId, start, date)
 }
 
 async function createTransaction(userId, details, idempotencyKey) {
@@ -287,6 +291,7 @@ async function updateTransaction(userId, transactionId, details) {
 module.exports = {
     getTransactions,
     getTransaction,
+    getSummaryForRange,
     getMonthlySummary,
     createTransaction,
     updateTransaction
