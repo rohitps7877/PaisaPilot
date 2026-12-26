@@ -32,6 +32,7 @@ const telegramHelpMessage = [
     "",
     "Add an expense:",
     "Add expense 20 rupees in Food from Cash using Google Pay",
+    "Add expense 238 rupees in Food from Saving account in Zomato",
     "",
     "Add income:",
     "Add income 500 rupees in Salary from Main account",
@@ -155,8 +156,37 @@ function parseNaturalAddMessage(text) {
         }
     }
 
-    const categoryAndAccount = details.match(
-        /^(?:in|for|on)\s+(.+?)(?:\s+from\s+(.+?))?(?:\s+(?:via|using|through|paid with)\s+(.+))?$/i
+    let remainingDetails = details.replace(/,\s*/g, " ").trim()
+    let merchant = ""
+    let notes = ""
+
+    const noteMatch = remainingDetails.match(
+        /(?:\s+|^)(?:note|notes)\s*:?\s*(.+)$/i
+    )
+    if (noteMatch) {
+        notes = noteMatch[1].trim()
+        remainingDetails = remainingDetails.slice(0, noteMatch.index).trim()
+    }
+
+    const merchantMatch = remainingDetails.match(
+        /\s+(?:at|in)\s+([\s\S]+)$/i
+    )
+    if (merchantMatch && /\s+from\s+/i.test(remainingDetails.slice(0, merchantMatch.index))) {
+        merchant = merchantMatch[1].trim()
+        remainingDetails = remainingDetails.slice(0, merchantMatch.index).trim()
+    }
+
+    const paymentMatch = remainingDetails.match(
+        /\s+(?:via|using|through|paid with)\s+(.+)$/i
+    )
+    let paymentMethod = ""
+    if (paymentMatch) {
+        paymentMethod = paymentMatch[1].trim()
+        remainingDetails = remainingDetails.slice(0, paymentMatch.index).trim()
+    }
+
+    const categoryAndAccount = remainingDetails.match(
+        /^(?:in|for|on)\s+(.+?)(?:\s+from\s+(.+))?$/i
     )
 
     if (!categoryAndAccount) {
@@ -165,7 +195,9 @@ function parseNaturalAddMessage(text) {
             amount: match[2].replace(/,/g, ""),
             categoryName: "",
             accountName: "",
-            paymentMethod: ""
+            merchant,
+            paymentMethod,
+            notes
         }
     }
 
@@ -174,7 +206,9 @@ function parseNaturalAddMessage(text) {
         amount: match[2].replace(/,/g, ""),
         categoryName: categoryAndAccount[1].trim(),
         accountName: categoryAndAccount[2]?.trim() || "",
-        paymentMethod: categoryAndAccount[3]?.trim() || ""
+        merchant,
+        paymentMethod,
+        notes
     }
 }
 

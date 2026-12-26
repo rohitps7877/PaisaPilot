@@ -78,8 +78,34 @@ test("keeps category, account, and payment parsing for expenses", () => {
             amount: "20",
             categoryName: "Food",
             accountName: "Cash",
-            paymentMethod: "Google Pay"
+            merchant: "",
+            paymentMethod: "Google Pay",
+            notes: ""
         }
+    )
+})
+
+test("parses merchant and note from a natural expense message", () => {
+    assert.deepEqual(
+        parseNaturalAddMessage(
+            "Add expense 238 rupees in Food from Saving account, in Zomato"
+        ),
+        {
+            type: "expense",
+            amount: "238",
+            categoryName: "Food",
+            accountName: "Saving account",
+            merchant: "Zomato",
+            paymentMethod: "",
+            notes: ""
+        }
+    )
+
+    assert.equal(
+        parseNaturalAddMessage(
+            "Add expense 238 rupees in Food from Saving account, note Dinner"
+        ).notes,
+        "Dinner"
     )
 })
 
