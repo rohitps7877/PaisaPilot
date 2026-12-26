@@ -194,7 +194,8 @@ The shortcut `add money` records income in the default `Other` income category.
 In `add money ... in Account from Person`, the account name after `in` is the
 destination account and the optional person/source after `from` is saved with
 the transaction. Use `add income ... in Category from Account` when you want to
-choose a category.
+choose a category. With `add income`, you can also use the account-and-source
+format when the name after `in` is an account rather than an income category.
 Transfers require two different accounts with the same currency. They change
 account balances but are not counted as income or spending. Balance totals
 combine all active accounts in each currency, but different currencies are not

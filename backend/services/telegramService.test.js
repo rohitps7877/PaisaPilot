@@ -11,11 +11,18 @@ const {
     parseNaturalSummaryQuestion,
     parseNaturalTransferMessage,
     parseSummaryCommand,
-    parseTransferCommand
+    parseTransferCommand,
+    resolveIncomeInput
 } = require("./telegramService")
 
+const accounts = [{ name: "Saving account" }, { name: "Main account" }]
+const categories = [
+    { name: "Salary", type: "income" },
+    { name: "Other", type: "income" }
+]
+
 test("parses add money as income in the Other category", () => {
-    const input = parseNaturalAddMessage("Add money 0.50 rupee in Bank account")
+    const input = parseNaturalAddMessage("Add money 0.50 rupees in Bank account")
 
     assert.deepEqual(input, {
         type: "income",
@@ -30,7 +37,7 @@ test("parses add money as income in the Other category", () => {
 
 test("parses the account and income source from a natural money message", () => {
     assert.deepEqual(
-        parseNaturalAddMessage("Add money 0.50 rupee in Saving Account from Mohit"),
+        parseNaturalAddMessage("Add money 0.50 rupees in Saving Account from Mohit"),
         {
             type: "income",
             amount: "0.50",
@@ -40,6 +47,27 @@ test("parses the account and income source from a natural money message", () => 
             paymentMethod: ""
         }
     )
+})
+
+test("treats an account and sender in add income as an Other-category income", () => {
+    const input = parseNaturalAddMessage(
+        "Add income 0.50 rupees in Saving account from Mohit"
+    )
+
+    assert.deepEqual(resolveIncomeInput(input, accounts, categories), {
+        ...input,
+        categoryName: "Other",
+        accountName: "Saving account",
+        merchant: "Mohit"
+    })
+})
+
+test("keeps category and account interpretation for categorized income", () => {
+    const input = parseNaturalAddMessage(
+        "Add income 500 rupees in Salary from Main account"
+    )
+
+    assert.equal(resolveIncomeInput(input, accounts, categories), input)
 })
 
 test("keeps category, account, and payment parsing for expenses", () => {

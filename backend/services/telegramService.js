@@ -40,6 +40,7 @@ const telegramHelpMessage = [
     "Add money 0.50 rupee in Saving account from Mohit",
     "This uses the Other income category. To choose a category, say 'add income' and include its name.",
     "In this format, 'in' names the account and optional 'from' names the person or source.",
+    "You can use the same account-and-source format with 'add income' when the name after 'in' is an account, not a category.",
     "",
     "You can also use /add expense 20 | Food | Main account | Shop | Note",
     "Replace expense with income to add income. Use an existing category and account name.",
@@ -174,6 +175,34 @@ function parseNaturalAddMessage(text) {
         categoryName: categoryAndAccount[1].trim(),
         accountName: categoryAndAccount[2]?.trim() || "",
         paymentMethod: categoryAndAccount[3]?.trim() || ""
+    }
+}
+
+function resolveIncomeInput(input, accounts, categories) {
+    if (input.type !== "income") {
+        return input
+    }
+
+    const categoryName = input.categoryName.toLowerCase()
+    const hasMatchingCategory = categories.some(
+        (category) => category.type === "income" && category.name.toLowerCase() === categoryName
+    )
+    const account = accounts.find(
+        (candidate) => candidate.name.toLowerCase() === categoryName
+    )
+    const sourceIsAccount = accounts.some(
+        (candidate) => candidate.name.toLowerCase() === input.accountName.toLowerCase()
+    )
+
+    if (hasMatchingCategory || !account || sourceIsAccount) {
+        return input
+    }
+
+    return {
+        ...input,
+        categoryName: "Other",
+        accountName: account.name,
+        merchant: input.accountName || input.merchant
     }
 }
 
@@ -613,6 +642,7 @@ async function addTransaction(userId, chatId, updateId, input, date) {
         Account.find({ userId, archivedAt: null }).select("_id name currency").lean(),
         categoryService.getCategories(userId)
     ])
+    input = resolveIncomeInput(input, accounts, categories)
     const matchingTypeCategories = categories.filter((category) => category.type === input.type)
     const matchingAccounts = input.accountName
         ? accounts.filter((account) => account.name.toLowerCase() === input.accountName.toLowerCase())
@@ -892,6 +922,7 @@ module.exports = {
     isSummaryQuestion,
     parseAddCommand,
     parseNaturalAddMessage,
+    resolveIncomeInput,
     parseNaturalSummaryQuestion,
     parseNaturalTransferMessage,
     parseSummaryCommand,
