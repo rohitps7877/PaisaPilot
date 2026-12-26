@@ -30,10 +30,9 @@ third-party APIs.
 
 ## Technology
 
-- **Frontend:** React, React Router, Vite, Tailwind CSS, and Axios
+- **Frontend:** React, React Router, Tailwind CSS, and Axios
 - **Backend:** Node.js, Express, and CommonJS
 - **Database:** MongoDB with Mongoose
-- **Validation:** Zod
 - **Integrations:** Google Gemini API and Telegram Bot API
 
 ## How the main features work
