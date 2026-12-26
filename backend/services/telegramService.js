@@ -1,10 +1,10 @@
 const crypto = require("node:crypto")
 const Account = require("../models/Account")
-const Category = require("../models/Category")
 const TelegramConnection = require("../models/TelegramConnection")
 const env = require("../config/env")
 const createHttpError = require("../utils/httpError")
 const accountService = require("./accountService")
+const categoryService = require("./categoryService")
 const geminiService = require("./geminiService")
 const transactionService = require("./transactionService")
 const { transactionCreateSchema } = require("./financeValidation")
@@ -309,12 +309,13 @@ async function addTransaction(userId, chatId, updateId, input, date) {
 
     const [accounts, categories] = await Promise.all([
         Account.find({ userId, archivedAt: null }).select("_id name currency").lean(),
-        Category.find({ userId, type: input.type, archivedAt: null }).select("_id name").lean()
+        categoryService.getCategories(userId)
     ])
+    const matchingTypeCategories = categories.filter((category) => category.type === input.type)
     const matchingAccounts = input.accountName
         ? accounts.filter((account) => account.name.toLowerCase() === input.accountName.toLowerCase())
         : accounts
-    const matchingCategories = categories.filter(
+    const matchingCategories = matchingTypeCategories.filter(
         (category) => category.name.toLowerCase() === input.categoryName.toLowerCase()
     )
 
@@ -335,7 +336,7 @@ async function addTransaction(userId, chatId, updateId, input, date) {
     }
 
     if (matchingCategories.length !== 1) {
-        const availableCategories = categories.map((category) => category.name)
+        const availableCategories = matchingTypeCategories.map((category) => category.name)
         const categoryMessage = availableCategories.length > 0
             ? `Available ${input.type} categories: ${availableCategories.join(", ")}.`
             : `Add an ${input.type} category in PaisaPilot first.`
