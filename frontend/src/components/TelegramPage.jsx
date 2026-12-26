@@ -57,9 +57,12 @@ function TelegramPage() {
                 <ul className="mt-2 grid gap-2 text-sm leading-6 text-gray-600">
                     <li><code>/balance</code> — show your current account balances</li>
                     <li><code>/summary</code> — show this month’s income and spending</li>
-                    <li><code>/add expense 120 | Food | Main account | Shop | Note</code> — save an expense</li>
+                    <li><code>/add expense 120 | Food | Main account | Shop | Note</code> — save an expense; use <code>income</code> instead to record income</li>
                     <li><code>/ask your question</code> — ask Gemini about your finances</li>
                 </ul>
+                <p className="mt-3 text-sm leading-6 text-gray-600">
+                    You can also message the bot normally. For example, <code>Add expense 20 rupees in Food from Cash</code> or <code>Add income 500 rupees in Salary from Main account</code>. To quickly record money received, send <code>Add money 0.50 rupee in Bank account</code>; this records income in the <code>Other</code> category. Use the exact account and category names from PaisaPilot.
+                </p>
                 <p className="mt-3 text-xs leading-5 text-gray-500">Telegram must be configured on the backend and the webhook must be reachable over HTTPS. The bot only responds to the linked private chat.</p>
             </div>
         </section>

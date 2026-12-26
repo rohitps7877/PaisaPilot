@@ -9,6 +9,31 @@ const geminiService = require("./geminiService")
 const transactionService = require("./transactionService")
 const { transactionCreateSchema } = require("./financeValidation")
 
+const telegramHelpMessage = [
+    "How to use the PaisaPilot bot:",
+    "",
+    "/balance - show your account balances",
+    "/summary - show this month's income and spending",
+    "/ask your question - ask Gemini about your recorded finances",
+    "/help - show this guide again",
+    "",
+    "Add an expense:",
+    "Add expense 20 rupees in Food from Cash using Google Pay",
+    "",
+    "Add income:",
+    "Add income 500 rupees in Salary from Main account",
+    "",
+    "Quickly add money as income:",
+    "Add money 0.50 rupee in Bank account",
+    "This uses the Other income category. To choose a category, say 'add income' and include its name.",
+    "",
+    "You can also use /add expense 20 | Food | Main account | Shop | Note",
+    "Replace expense with income to add income. Use an existing category and account name.",
+    "Income increases the account; an expense reduces it. If you have multiple accounts, include 'from Account name'.",
+    "Add 'using Payment method' to an expense if you want to record it. Payment method is optional.",
+    "The bot works only in your linked private chat. It can add income and expenses, but not transfers."
+].join("\n")
+
 function hashLinkCode(code) {
     return crypto.createHash("sha256").update(code).digest("hex")
 }
@@ -61,17 +86,34 @@ function parseAddCommand(text) {
 }
 
 function parseNaturalAddMessage(text) {
-    // Example: "add expense 20 rupees in Food from Cash using Google Pay".
+    // Examples: "add expense 20 rupees in Food from Cash" and "add money 0.50 rupee in Bank".
     const match = text.match(
-        /^\s*(?:please\s+)?add\s+(expense|income)\s+(?:₹|rs\.?\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:rupees?|rs\.?|₹)?\s*(.*)$/i
+        /^\s*(?:please\s+)?add\s+(expense|income|money)\s+(?:₹|rs\.?\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:rupees?|rs\.?|₹)?\s*(.*)$/i
     )
 
     if (!match) {
         return null
     }
 
-    const type = match[1].toLowerCase()
+    const type = match[1].toLowerCase() === "money"
+        ? "income"
+        : match[1].toLowerCase()
     const details = match[3].trim()
+
+    if (match[1].toLowerCase() === "money") {
+        const accountAndPayment = details.match(
+            /^(?:in|to)\s+(.+?)(?:\s+(?:via|using|through|paid with)\s+(.+))?$/i
+        )
+
+        return {
+            type,
+            amount: match[2].replace(/,/g, ""),
+            categoryName: "Other",
+            accountName: accountAndPayment?.[1].trim() || "",
+            paymentMethod: accountAndPayment?.[2]?.trim() || ""
+        }
+    }
+
     const categoryAndAccount = details.match(
         /^(?:in|for|on)\s+(.+?)(?:\s+from\s+(.+?))?(?:\s+(?:via|using|through|paid with)\s+(.+))?$/i
     )
@@ -245,8 +287,8 @@ async function linkTelegramAccount(message, code) {
 
         const confirmation = previousConnection
             ? "Your Telegram chat is now linked to the new PaisaPilot account. The previous account has been unlinked."
-            : "Your Telegram chat is now linked to PaisaPilot. Send /help to see what I can do."
-        await sendMessage(message.chat.id, confirmation)
+            : "Your Telegram chat is now linked to PaisaPilot."
+        await sendMessage(message.chat.id, `${confirmation}\n\n${telegramHelpMessage}`)
     } catch (error) {
         if (error.code === 11000) {
             await sendMessage(message.chat.id, "This Telegram or PaisaPilot account is linked elsewhere. Generate a new link code and try again.")
@@ -298,7 +340,7 @@ async function replyWithSummary(userId, chatId) {
 
 async function addTransaction(userId, chatId, updateId, input, date) {
     if (!input) {
-        await sendMessage(chatId, "Try: add expense 20 rupees in Food. You can include an account, for example: add expense 20 rupees in Food from Main account.")
+        await sendMessage(chatId, "Try: add expense 20 rupees in Food from Main account, add income 500 rupees in Salary from Main account, or add money 0.50 rupee in Main account.")
         return
     }
 
@@ -326,7 +368,7 @@ async function addTransaction(userId, chatId, updateId, input, date) {
 
     if (!input.accountName && matchingAccounts.length > 1) {
         const accountNames = matchingAccounts.map((account) => account.name).join(", ")
-        await sendMessage(chatId, `Which account should I use? Your accounts are: ${accountNames}.\nTry: add expense ${input.amount} rupees in ${input.categoryName} from Account name.`)
+        await sendMessage(chatId, `Which account should I use? Your accounts are: ${accountNames}.\nTry: add ${input.type} ${input.amount} rupees in ${input.categoryName} from Account name.`)
         return
     }
 
@@ -403,10 +445,7 @@ async function handleUpdate(update) {
     const { name, arguments: commandArguments } = getCommand(message.text.trim())
 
     if (name === "start" || name === "help") {
-        await sendMessage(
-            message.chat.id,
-            "You can message me normally:\n• “What is my total available balance?”\n• “Add expense 20 rupees in Food from Cash using Google Pay”\n• “How much did I spend this month?”\n\nFor expenses, I use the account after “from” and payment method after “using”. If you have multiple accounts, include the account name.\n\nCommands: /balance, /summary, /add expense 20 | Food | Main account | Shop | Note, /ask your question\n/link CODE connects your PaisaPilot account."
-        )
+        await sendMessage(message.chat.id, telegramHelpMessage)
         return
     }
 
@@ -438,7 +477,7 @@ async function handleUpdate(update) {
         await replyWithBalance(connection.userId, message.chat.id)
     } else if (!name && isSummaryQuestion(message.text)) {
         await replyWithSummary(connection.userId, message.chat.id)
-    } else if (!name && /^\s*(?:please\s+)?add\s+(?:expense|income)\b/i.test(message.text)) {
+    } else if (!name && /^\s*(?:please\s+)?add\s+(?:expense|income|money)\b/i.test(message.text)) {
         await addTransaction(
             connection.userId,
             message.chat.id,

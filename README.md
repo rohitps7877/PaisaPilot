@@ -1,105 +1,125 @@
 # PaisaPilot
 
-PaisaPilot is a small personal-finance project built with React, Express and
-MongoDB. It is kept focused on features that are easy to explain and demo:
+PaisaPilot is a personal finance app for manually tracking money across bank,
+cash, and wallet accounts. It brings account balances, income, expenses, and
+transfers together, with an optional AI assistant and Telegram bot for asking
+questions about recorded activity.
 
-- Register and sign in with a protected session.
-- Track accounts, income, expenses and transfers.
-- Ask Gemini questions about your own account balances and recent transactions.
-- Link a Telegram bot to check balances, view a monthly summary, ask Gemini, and
-  add income or expense transactions.
+It is designed as a focused project to learn and demonstrate a full-stack
+application. It does not connect to banks, move money, or provide professional
+financial advice.
 
-Transactions cannot be deleted. Transfers between accounts must use the same
-currency and do not count as income or spending. Amounts are stored as integer
-minor currency units. This app is for manual tracking; it does not connect to a
-bank or provide professional financial advice.
+## Why this project?
 
-## How to explain the project
+Personal finance information can be spread across accounts and transactions.
+PaisaPilot gives a user one place to record that activity and see how it affects
+their balances. It also demonstrates practical full-stack topics: authentication,
+user-specific data, input validation, handling money safely, and connecting to
+third-party APIs.
 
-React sends validated requests to the Express API. The API reads and writes
-MongoDB records scoped to the signed-in user. Account balances are calculated
-from opening balances and saved transactions. Gemini receives a read-only
-summary; Telegram verifies a one-time account link and uses the same backend
-services to record transactions.
+## What you can do
 
-## Code tour
+- Create an account and sign in to a private session.
+- Add and manage bank, cash, wallet, and other accounts.
+- Record income, expenses, and transfers between accounts.
+- Categorize income and expenses, and search or filter transaction history.
+- See balances calculated from an account's opening balance and its transactions.
+- Ask the Gemini assistant questions about your recorded balances and activity.
+- Link a private Telegram chat to view balances, get a monthly summary, ask
+  questions, and explicitly add income or expenses.
 
-Start with one feature at a time. Most backend requests follow this path:
+## Technology
 
-1. A file in `frontend/src/components` displays a page and handles user input.
-2. A file in `frontend/src/services` sends the request with Axios.
-3. A backend file in `routes` matches the URL and applies middleware.
-4. A controller reads the request and calls a service.
-5. A service checks the rules and reads or writes a Mongoose model.
-6. The controller sends the result back to the page.
+- **Frontend:** React, React Router, Vite, Tailwind CSS, and Axios
+- **Backend:** Node.js, Express, and CommonJS
+- **Database:** MongoDB with Mongoose
+- **Validation:** Zod
+- **Integrations:** Google Gemini API and Telegram Bot API
 
-Important folders:
+## How the main features work
 
-- `backend/models`: the MongoDB shapes for users, accounts, categories,
-  transactions, sessions, and Telegram links.
-- `backend/routes`: the API URLs.
-- `backend/controllers`: connect HTTP requests to backend services.
-- `backend/services`: the rules for sign-in, finance records, Gemini, and
-  Telegram.
-- `backend/middlewares`: shared request checks, including sign-in and input
-  validation.
-- `frontend/src/components`: the pages and reusable UI.
-- `frontend/src/services`: calls from React to the backend.
-- `frontend/src/utils`: shared helpers, including money formatting.
+### Accounts and transactions
 
-## Main rules to remember
+Accounts have an opening balance and a currency. PaisaPilot calculates the
+current balance by applying saved transactions to that opening balance:
 
-- Passwords are hashed before they are saved. Session tokens are random; the
-  database stores only their hashes.
-- An account balance is calculated from its opening balance and transactions.
-  Income adds to the selected account, an expense subtracts from it, and a
-  transfer subtracts from one account and adds to another.
-- Amounts are saved as integer minor units (for example, paise) to avoid
-  floating-point rounding errors. Totals are kept separate by currency.
-- A transaction must use an account and category belonging to the signed-in
-  user. Transactions have no delete route.
-- Telegram links a private chat using a short-lived code. Telegram additions
-  use the same transaction service as the web app, so validation and duplicate
-  request protection are shared.
-- Gemini gets a read-only snapshot of the user's balances and activity. It
-  cannot create or change records, and it should not guess payment methods
-  that were not recorded.
+- Income adds to an account.
+- An expense subtracts from an account.
+- A transfer subtracts from one account and adds the same amount to another.
 
-## Interview questions to practice
+Transfers must use accounts with the same currency. They are not counted as
+income or spending. Totals are kept separate for each currency.
 
-- **How does a balance change?** Start with the account's opening balance, then
-  add income, subtract expenses, and apply transfers to both accounts.
-- **Why store amounts as integers?** Integer paise/cents avoid decimal
-  rounding problems when adding and subtracting money.
-- **How is a user kept separate from other users?** Protected routes identify
-  the signed-in user, and services include that user's ID in database queries.
-- **How are Telegram retries handled?** Each Telegram update uses an
-  idempotency key, so retrying the same request does not create a duplicate.
-- **Can Gemini change financial records?** No. It receives a limited read-only
-  summary; record changes go through the normal validated transaction flow.
+### Safe handling of money
 
-## Requirements
+Amounts are stored as integer minor currency units instead of floating-point
+decimals. For example, an amount in INR is stored in paise. This avoids common
+rounding errors when amounts are added or subtracted. The app validates amounts
+and keeps them within JavaScript's safe integer range.
 
-- Node.js 22 or newer.
-- MongoDB or a MongoDB Atlas connection string.
+### Authentication and private data
+
+Passwords are hashed before they are saved. After sign-in, the API issues a
+random session token in an HTTP-only cookie and stores only a hash of that token
+in MongoDB. Sessions expire after seven days. Finance records are queried for
+the signed-in user, so one user's account and transaction requests do not return
+another user's records.
+
+### Gemini assistant
+
+The assistant receives a limited snapshot of the signed-in user's balances,
+monthly totals, and recent activity to answer questions. The Gemini API key
+stays on the backend. The assistant is read-only: it cannot create, edit, or
+delete financial records. The user must record changes through PaisaPilot.
+
+Using this feature sends the relevant financial snapshot and question to Google
+Gemini. Do not use the assistant with information you do not want sent to that
+service.
+
+### Telegram bot
+
+A signed-in user creates a short-lived, one-time link code in PaisaPilot and
+sends `/link CODE` to the bot in a private chat. Telegram webhook requests are
+checked using a secret token. The bot can report balances and monthly
+income/spending, answer questions, and add income or expenses when explicitly
+asked. It uses the same account and transaction validation as the web app.
+
+Telegram retries are protected with an idempotency key, so processing the same
+update again does not save a duplicate transaction.
 
 ## Run locally
 
-Start the backend in PowerShell:
+### Requirements
+
+- Node.js 22 or newer
+- MongoDB running locally, or a MongoDB Atlas connection string
+
+### 1. Configure and start the backend
+
+In PowerShell, from the project folder:
 
 ```powershell
 cd backend
 npm install
 Copy-Item .env.example .env
+```
+
+Edit `backend/.env` and set `MONGODB_URI` to your MongoDB connection string.
+The example file uses a local database at
+`mongodb://127.0.0.1:27017/paisapilot`.
+
+Start the API:
+
+```powershell
 npm run dev
 ```
 
-Set `MONGODB_URI` in `backend/.env`. The API runs at
-`http://localhost:3000`; check `http://localhost:3000/api/v1/health`.
-If your network cannot resolve a MongoDB Atlas SRV record, set
-`DNS_SERVERS=8.8.8.8,1.1.1.1` in the `.env` file.
+The API runs at `http://localhost:3000`. Check that it is running at
+`http://localhost:3000/api/v1/health`.
 
-Start the frontend in a second terminal:
+### 2. Start the frontend
+
+Open a second terminal from the project folder:
 
 ```powershell
 cd frontend
@@ -107,118 +127,165 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite. The frontend proxies `/api` requests to the
-backend.
+Open the local URL printed by Vite, usually `http://localhost:5173`. During local
+development, Vite forwards `/api` requests to the backend on port `3000`.
 
-## Deploy the frontend and backend
+### Optional: Gemini assistant
 
-The Vercel config in `frontend/vercel.json` forwards `/api/...` requests to the
-Render backend. This keeps API requests on the frontend's origin so the browser
-can use the session cookie normally. Set `NODE_ENV=production` in Render, then
-set the Vercel project's **Root Directory** to `frontend` so it reads that
-config file. Redeploy the frontend and backend after changing deployment
-settings.
-
-## Gemini assistant
-
-1. Create a Gemini API key in Google AI Studio.
-2. Add it to `backend/.env` on its own line:
+Set these backend environment variables to enable Gemini:
 
 ```text
-GEMINI_API_KEY=your_key_here
+GEMINI_API_KEY=your_google_ai_studio_key
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
-3. Set `GEMINI_MODEL=gemini-3.5-flash-lite` or choose another model available to
-   your key. This is the current default used with Google's `generateContent`
-   API.
-4. Restart the backend and confirm its startup message says
-   `Gemini assistant configured`. Then open **Gemini assistant** in PaisaPilot.
+Get an API key from Google AI Studio and choose a model available to that key.
+Restart the backend after changing the environment file. Without a key, the
+rest of the app can still be used, but assistant requests will not work.
 
-The key stays on the backend. For each question, the backend sends Gemini the
-signed-in user's account balances, currency totals, this month's breakdowns,
-and up to 20 recent transactions. The assistant cannot create or change
-financial records.
-
-## Telegram bot
+### Optional: Telegram bot
 
 1. Create a bot with Telegram's `@BotFather`.
-2. Add its token and username to `TELEGRAM_BOT_TOKEN` and
-   `TELEGRAM_BOT_USERNAME` in `backend/.env`.
-3. Set a private random value for `TELEGRAM_WEBHOOK_SECRET`.
-4. Host the backend at a public HTTPS URL and register its webhook. In
-   PowerShell, replace the placeholders and run:
+2. Set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, and a private random
+   `TELEGRAM_WEBHOOK_SECRET` in `backend/.env`.
+3. Deploy the backend to a public HTTPS URL and register its webhook with
+   Telegram. The webhook endpoint is
+   `https://YOUR_API_HOST/api/v1/integrations/telegram/webhook`; configure
+   Telegram's webhook secret token to match `TELEGRAM_WEBHOOK_SECRET`.
+4. Sign in to PaisaPilot, open the Telegram page, generate a link code, then
+   message `/link CODE` to your bot in a private chat.
 
-```powershell
-$body = @{
-    url = "https://YOUR_API_HOST/api/v1/integrations/telegram/webhook"
-    secret_token = "YOUR_TELEGRAM_WEBHOOK_SECRET"
-} | ConvertTo-Json
-
-Invoke-RestMethod `
-    -Uri "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/setWebhook" `
-    -Method Post `
-    -ContentType "application/json" `
-    -Body $body
-```
-
-5. Sign in to PaisaPilot, open **Telegram bot**, generate a link code, then send
-   `/link CODE` to your bot in a private Telegram chat.
-
-One Telegram chat can be linked to one PaisaPilot login at a time. Sending a
-new valid `/link CODE` from that chat moves the link to the new login and
-unlinks the previous one. Generate another code to switch back.
-
-The bot understands ordinary messages as well as slash commands. For example:
+The bot supports `/balance`, `/summary`, and `/ask your question`. It also
+understands messages such as:
 
 ```text
 What is my total available balance?
 How much did I spend this month?
 Add expense 20 rupees in Food from Cash using Google Pay
 Add income 500 rupees in Salary from Main account
+Add money 0.50 rupee in Bank account
 ```
 
-For a natural-language income or expense, use an existing category name. If
-you have more than one active account, include `from Account name`; if you have
-only one, the bot uses it automatically. Add `using Payment method` to record
-the payment app or method, such as Google Pay, PhonePe, or cash. An expense
-reduces the selected account balance. Payment methods are optional and are
-never inferred when they were not recorded. You can also use `/balance`,
-`/summary`, and `/ask question`, or the explicit add command:
+Use an existing category name when adding an income or expense. If there is
+more than one active account, include `from Account name`. Payment methods are
+optional and are not guessed if you do not provide one.
+The shortcut `add money` records income in the default `Other` income category;
+use `add income ... in Category from Account` when you want to choose a category.
+After a successful link, the bot sends a guide with these commands and examples.
 
-```text
-/add expense 120.50 | Food | Main account | Grocery shop | Optional note
-```
+## Environment variables
 
-Use `income` instead of `expense` to record money received. The account and
-category names must match names in PaisaPilot. Questions that are not balance
-or monthly-summary requests are answered by Gemini using your PaisaPilot
-financial summary. The bot cannot change records except when you explicitly
-ask it to add an income or expense. Bot messages only work in the linked
-private chat. Keep the bot token and webhook secret out of source control;
-never commit `backend/.env`.
+The backend loads its settings from `backend/.env`. Start from
+`backend/.env.example`.
 
-## Tests and build
+| Variable | Purpose |
+| --- | --- |
+| `NODE_ENV` | Runtime mode; use `production` when deployed. |
+| `PORT` | Backend port; defaults to `3000`. |
+| `MONGODB_URI` | MongoDB connection string. |
+| `CLIENT_URL` | Frontend origin allowed by the API; defaults to `http://localhost:5173`. |
+| `DNS_SERVERS` | Optional comma-separated DNS server addresses. |
+| `GEMINI_API_KEY` | Optional Gemini API key; required for assistant answers. |
+| `GEMINI_MODEL` | Gemini model name; defaults to `gemini-3.5-flash-lite`. |
+| `TELEGRAM_BOT_TOKEN` | Optional Telegram bot token. |
+| `TELEGRAM_BOT_USERNAME` | Optional Telegram bot username. |
+| `TELEGRAM_WEBHOOK_SECRET` | Optional secret used to verify Telegram webhook requests. |
+
+Keep real credentials in `backend/.env`. Do not put API keys, bot tokens, or
+webhook secrets in frontend code or commit them to GitHub.
+
+## API overview
+
+All API routes are under `/api/v1`. Finance and assistant routes require a
+signed-in session. Telegram webhook requests use Telegram's secret-token
+verification.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /health` | Check that the API is running. |
+| `POST /auth/register` | Register and start a session. |
+| `POST /auth/login` | Sign in. |
+| `POST /auth/logout` | Sign out and end the session. |
+| `GET /auth/me` | Get the current signed-in user. |
+| `GET, POST /accounts` | List or create accounts. |
+| `PATCH, DELETE /accounts/:id` | Update or archive an account. |
+| `GET, POST /categories` | List or create categories. |
+| `DELETE /categories/:id` | Delete an unused, non-default category. |
+| `GET, POST /transactions` | Search/list or create transactions. |
+| `GET, PATCH /transactions/:id` | View or update a transaction. |
+| `POST /assistant/chat` | Ask the Gemini assistant. |
+| `POST /integrations/telegram/link-code` | Create a Telegram link code. |
+| `POST /integrations/telegram/webhook` | Receive Telegram bot updates. |
+
+Transactions have no delete endpoint. Accounts can be archived instead of
+deleted.
+
+## Tests and production build
+
+Run the backend tests:
 
 ```powershell
 cd backend
 npm test
 ```
 
+Build the frontend:
+
 ```powershell
 cd frontend
 npm run build
 ```
 
-## Main API routes
+## Interview preparation
 
-- `POST /api/v1/auth/register`, `POST /api/v1/auth/login`,
-  `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`
-- `GET, POST /api/v1/accounts`, `PATCH, DELETE /api/v1/accounts/:id`
-- `GET, POST /api/v1/categories`, `DELETE /api/v1/categories/:id`
-- `GET, POST /api/v1/transactions`, `GET, PATCH /api/v1/transactions/:id`
-- `POST /api/v1/assistant/chat`
-- `POST /api/v1/integrations/telegram/link-code`
-- `POST /api/v1/integrations/telegram/webhook`
+### A short project explanation
 
-Finance, assistant and link-code routes require a signed-in user. Telegram
-webhook requests are verified using Telegram's secret-token header.
+> PaisaPilot is a full-stack personal finance app built with React, Express, and
+> MongoDB. Users can track accounts, income, expenses, and transfers. It
+> calculates balances from recorded activity, stores money as integer minor
+> units, and scopes finance data to the signed-in user. It also has an optional
+> read-only Gemini assistant and a Telegram bot that reuses the app's
+> transaction rules.
+
+### Questions to practice
+
+### Why store money as integer minor units?
+
+Floating-point decimals can introduce rounding errors. Storing paise or cents
+as whole numbers makes addition and subtraction predictable.
+
+### How is an account balance calculated?
+
+Start with its opening balance, then add income, subtract expenses, and apply
+transfers to both the source and destination accounts.
+
+### How does the app keep users' data private?
+
+The session identifies the signed-in user. Backend queries include that user's
+ID, and the session cookie is HTTP-only. The database stores a hash of the
+session token rather than the token itself.
+
+### How are transfers different from income and expenses?
+
+A transfer moves money between two same-currency accounts. It changes both
+account balances but is excluded from income and spending totals.
+
+### Can Gemini change a user's transactions?
+
+No. Gemini receives a limited read-only snapshot to answer questions. Record
+changes go through the app's validated transaction flow.
+
+### How does the Telegram bot avoid duplicate transactions?
+
+Each Telegram update has an idempotency key. Reprocessing the same update
+returns the existing transaction instead of creating another one.
+
+## Scope and limitations
+
+- Transactions are entered manually; there is no bank synchronization.
+- The app does not move money or provide professional financial, tax, or
+  investment advice.
+- The Gemini assistant depends on a valid key, model, network access, and
+  available API quota.
+- Telegram bot features require a configured bot and a publicly reachable
+  HTTPS backend.
